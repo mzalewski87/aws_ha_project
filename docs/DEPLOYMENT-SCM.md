@@ -33,7 +33,7 @@
 >   live run (threshold 3) measured a 73 s portal outage; re-run the panel's *Region outage* test
 >   to measure the improvement.
 > - GP session behaviour *during* a failover (only the state after it was checked).
-> - SSL decryption (its script uses Panorama).
+> - SSL decryption beyond the optional SaaS tenant-control scope ([run D](#optional-run-d--saas-tenant-control-ssl-forward-proxy--header-insertion)).
 > - The root CA's CRL in AD (see [PKI](#pki-notes)).
 > - Frontier Virtual Patching (licence/version prerequisites only; it cannot be triggered on
 >   demand).
@@ -903,6 +903,91 @@ Known limits:
 - The region test needs Region B and Global Accelerator.
 
 ---
+
+## Optional run D — SaaS tenant control (SSL Forward Proxy + header insertion)
+
+Optional, off by default (`saas_tenant_control = false`). For the users in `saas_users` arriving
+from the `vpn` zone (GlobalProtect), the firewalls decrypt only a custom URL category of SaaS hosts
+(Anthropic, Google, OpenAI) and insert the tenant-restriction headers the SaaS itself enforces:
+
+| Header | Inserted for | Variable |
+|---|---|---|
+| `X-GoogApps-Allowed-Domains` (type *Google Apps Access Control*) | `*.google.com` | `saas_google_allowed_domains` |
+| `anthropic-allowed-org-ids` (Custom) | claude.ai, claude.com, anthropic.com | `saas_anthropic_org_ids` |
+| `ChatGPT-Allowed-Workspace-Id` (Custom) | chatgpt.com | `saas_chatgpt_workspace_ids` |
+
+An empty list skips that header. Values go in `phase2-scm-config/terraform.tfvars` (never
+committed). Verified live 2026-11-28 for Google: a private Gmail account is refused, an account of
+the listed Workspace domain signs in. Anthropic and ChatGPT were not tested (both need paid
+Enterprise/Console tenants).
+
+What `phase2-scm-config/saas.tf` creates: URL category `lab-saas-tenant-control`, decryption
+profile `lab-saas-forward-proxy`, decryption rule `decrypt-saas-tenant-control` (created
+**disabled** until `saas_decryption_enabled = true`), header profile `lab-saas-tenant-headers`,
+profile group `lab-saas-tenant-control` (threat engines + the header profile), and two rules at the
+top: `gp-saas-block-quic` (deny QUIC) above `gp-saas-tenant-control` (allow the category with the
+group).
+
+### Steps
+
+```bash
+# 1) Forward-trust CA: a subordinate CA signed by the AD CS issuing CA (template SubCA), imported
+#    into the folder; then mark forward trust / untrust. Not in the scm provider -> SCM API.
+export AWS_REGION=eu-central-1 SUB_CA_ID=<pki-sub-ca instance> DOMAIN_ADMIN=admin \
+       DOMAIN_PASSWORD=<dc_ad_test_user_password>
+bash scripts/scm-ssl-decrypt.sh sign-import
+bash scripts/scm-ssl-decrypt.sh settings
+bash scripts/scm-ssl-decrypt.sh status
+
+# 2) Client trust: export the PUBLIC root + issuing CA and import them on the client
+bash scripts/scm-ssl-decrypt.sh export-ca ./client-ca
+#    Windows (admin PowerShell): lab-root-ca.cer -> Cert:\LocalMachine\Root,
+#                                lab-issuing-ca.cer -> Cert:\LocalMachine\CA
+
+# 3) phase2-scm-config/terraform.tfvars
+#    saas_tenant_control = true, saas_users = ["panw\\<user>"], saas_google_allowed_domains = [...]
+#    saas_decryption_enabled = false  -> apply + scm-push.sh
+#    saas_decryption_enabled = true   -> only once the client trusts the root; apply + scm-push.sh
+```
+
+### Verification (on the active unit)
+
+```
+show running decryption-policy              # decrypt-saas-tenant-control present
+show log decryption src in <GP client IP>   # Proxy = Forward, SNI accounts.google.com, claude.ai ...
+show counter global                         # ctd_header_insert > 0 = headers inserted
+```
+
+The local URL log stays empty (the generated URL profile only allows); look in SCM Log Viewer.
+
+### Lessons (all seen live)
+
+- **No header insertion over HTTP/2.** With the browser on `h2` the sessions were decrypted but
+  no header reached the server (echo test against httpbin.org: absent over `h2`, present over
+  `http/1.1`). `saas_strip_alpn = true` (default) strips ALPN so decrypted sessions run HTTP/1.1.
+  Symptom of getting it wrong: decryption works and a private Google account still signs in.
+- QUIC must be blocked for the same users, or Chrome/Edge reach Google over UDP/443, which cannot
+  be decrypted.
+- A **disabled** decryption rule is not pushed to the firewalls at all.
+- The tenant pushes its predefined `Forward-Trust-CA` / `Forward-UnTrust-CA` but marks neither;
+  `scm-ssl-decrypt.sh settings` sets the folder's marks (`forward_untrust` = the predefined
+  `Forward-UnTrust-CA`, which no client trusts).
+- SCM import: the key passphrase may be **at most 31 characters**; a rejected import (HTTP 400)
+  still leaves the certificate behind **without its key** (the script deletes that leftover).
+- AD CS: the CA host's computer account cannot enroll for `SubCA` ("Access is denied"), so the
+  request is submitted as the domain admin through a one-shot scheduled task (as in
+  `setup-pki.sh`); `certreq` writes PEM, not DER. The path A script `setup-ssl-decrypt.sh` still
+  assumes DER.
+- The SCM header profile is rendered on the firewall as a URL Filtering profile
+  `<name>-url` with an `http-header-insertion` block, referenced by the profile group.
+- Enabling SaaS Security (Data Security / SaaS Inline) in the SCM UI adds a `SaaS Security`
+  data-filtering profile to `lab-saas-tenant-control`; `saas.tf` ignores that field so an apply
+  keeps it.
+- Custom-header insertion needs no licence beyond decryption; the client must trust the AD CS
+  root (import it before turning `saas_decryption_enabled` on).
+- Debugging aid: `saas_header_test_domains = ["httpbin.org"]` adds an echo service to the category
+  and to every header; `https://httpbin.org/headers` then shows what really reaches a server.
+  Keep it empty outside a test.
 
 ## Teardown
 

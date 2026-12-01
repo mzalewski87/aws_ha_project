@@ -236,7 +236,7 @@ const ARCHITECTURE_DATA_EN = {
     },
     {
       id: "threat",
-      title: "14. Advanced IP Defense & Frontier Virtual Patching (path B)",
+      title: "14. Advanced IP Defense, Frontier Virtual Patching & SaaS tenant control (path B)",
       targetFocus: "threat-prevention",
       zoomLevel: 1.4,
       mgmtPath: "B",
@@ -244,6 +244,7 @@ const ARCHITECTURE_DATA_EN = {
         <ul>
           <li><strong>Advanced IP Defense</strong> (list mode, <code>ip_defense_mode = off | alert | block</code>): PANW's predefined IP lists (<code>panw-aipd-*</code>, Tor exit, bullet-proof, high-risk) at the top of the rulebase. <code>alert</code> = outbound allow + log; <code>block</code> = outbound deny + inbound deny for listed sources. Verified with <code>test security-policy-match</code>.</li>
           <li><strong>Frontier Virtual Patching</strong>: a checkbox in a Vulnerability Protection profile (the predefined <code>best-practice</code> has it off); needs ATP Plus, <strong>PAN-OS 12.2.4+</strong> (the reason for the in-place upgrade), SCM 2026.r4+ and <strong>Advanced Forwarding</strong> on every firewall (disabled by default on units upgraded to 12.2.x). The profile group <code>lab-threat-prevention</code> on every allow rule points at <code>threat_vulnerability_profile</code>. Pre-disclosure signatures cannot be triggered on demand.</li>
+          <li><strong>SaaS tenant control</strong> (optional, <code>saas_tenant_control</code>): SSL Forward Proxy only for a SaaS URL category and chosen GlobalProtect users, plus the vendors' tenant-restriction headers (Google <code>X-GoogApps-Allowed-Domains</code> verified live; Anthropic/ChatGPT prepared). Forward-trust CA = AD CS subordinate. Header insertion does not reach HTTP/2, so ALPN is stripped; QUIC is blocked.</li>
         </ul>
       `
     },
@@ -419,6 +420,7 @@ const ARCHITECTURE_DATA_EN = {
         "Verified": "panw-aipd-c2-infra-ip-list expands to ~5500 addresses; test security-policy-match hits ipdef-outbound-alert / -block",
         "Frontier Virtual Patching": "Checkbox in a Vulnerability Protection profile (best-practice clone in Global); profile group lab-threat-prevention on every allow rule; needs ATP Plus, PAN-OS 12.2.4+, Advanced Forwarding",
         "Testing": "Pre-disclosure signatures cannot be triggered on demand (no PANW test method)",
+        "SaaS tenant control": "Optional: decrypt a SaaS URL category for chosen GP users, insert tenant headers (Google verified); ALPN stripped (no insertion over HTTP/2), QUIC blocked",
         "Side effect": "Each content download is followed by a ~2 min HA-Sync job; config writes then report \"A commit is pending\""
       }
     },

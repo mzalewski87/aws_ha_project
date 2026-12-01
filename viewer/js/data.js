@@ -228,7 +228,7 @@ const ARCHITECTURE_DATA = {
     },
     {
       id: "threat",
-      title: "14. Advanced IP Defense i Frontier Virtual Patching (ścieżka B)",
+      title: "14. Advanced IP Defense, Frontier Virtual Patching i kontrola tenantów SaaS (ścieżka B)",
       targetFocus: "threat-prevention",
       zoomLevel: 1.4,
       mgmtPath: "B",
@@ -236,6 +236,7 @@ const ARCHITECTURE_DATA = {
         <ul>
           <li><strong>Advanced IP Defense</strong> (<code>ip_defense_mode = off | alert | block</code>): predefiniowane listy IP PANW (<code>panw-aipd-*</code>, Tor, bullet-proof, high-risk) na górze polityki; <code>alert</code> = allow + log, <code>block</code> = deny wychodzący i przychodzący.</li>
           <li><strong>Frontier Virtual Patching</strong>: checkbox w profilu Vulnerability Protection (predefiniowany <code>best-practice</code> ma go wyłączonego); wymaga ATP Plus, <strong>PAN-OS 12.2.4+</strong>, SCM 2026.r4+ i <strong>Advanced Forwarding</strong> na każdym firewallu (na jednostkach zaktualizowanych do 12.2.x domyślnie wyłączony). Grupa <code>lab-threat-prevention</code> na każdej regule allow wskazuje profil z <code>threat_vulnerability_profile</code>. Sygnatur nie da się wywołać na żądanie.</li>
+          <li><strong>Kontrola tenantów SaaS</strong> (opcjonalnie, <code>saas_tenant_control</code>): SSL Forward Proxy tylko dla kategorii URL z domenami SaaS i wybranych użytkowników GlobalProtect oraz nagłówki ograniczające tenant (Google <code>X-GoogApps-Allowed-Domains</code> zweryfikowany na żywo; Anthropic/ChatGPT przygotowane). Forward-trust CA = podrzędne CA z AD CS. Nagłówki nie trafiają do HTTP/2, więc ALPN jest usuwany; QUIC zablokowany.</li>
         </ul>
       `
     },
@@ -364,6 +365,7 @@ const ARCHITECTURE_DATA = {
         "Listy": "panw-aipd-*, panw-torexit-ip-list, panw-bulletproof-ip-list, panw-highrisk-ip-list",
         "alert / block": "allow + log / deny wychodzący + przychodzący",
         "Frontier Virtual Patching": "Checkbox w profilu Vulnerability Protection (klon best-practice w Global); grupa lab-threat-prevention na każdej regule allow; wymaga ATP Plus, PAN-OS 12.2.4+, Advanced Forwarding",
+        "Kontrola tenantów SaaS": "Opcjonalnie: deszyfracja kategorii SaaS dla wybranych użytkowników GP, nagłówki tenantów (Google zweryfikowany); ALPN usuwany (brak wstawiania w HTTP/2), QUIC zablokowany",
         "Testy": "Sygnatur pre-disclosure nie da się wywołać na żądanie"
       }
     },

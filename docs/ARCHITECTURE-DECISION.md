@@ -136,6 +136,20 @@ is public by design, the controls are mandatory TOTP, a generated admin password
 in Secrets Manager (default `guacadmin` deleted), no secrets in user-data, IMDSv2,
 encrypted EBS and SSM-only host access.
 
+### D13 — Optional SaaS tenant control for GlobalProtect users (path B)
+`saas_tenant_control` (default off) adds SSL Forward Proxy limited to a URL category of SaaS
+hosts and to chosen users from the `vpn` zone, plus HTTP header insertion of the vendors' own
+tenant restrictions (Google `X-GoogApps-Allowed-Domains`, Anthropic `anthropic-allowed-org-ids`,
+ChatGPT `ChatGPT-Allowed-Workspace-Id`). The SaaS enforces "only our tenant"; the firewall only
+decrypts and injects. Rationale: the narrowest decryption scope that still demonstrates tenant
+control, without decrypting anything else.
+- Forward-trust CA = a subordinate of the AD CS issuing CA, so clients trusting the lab root
+  trust it. The `scm` provider has no certificate/forward-trust object; `scripts/scm-ssl-decrypt.sh`
+  uses the SCM API. Unlike path A the key is generated off-box and uploaded (no CSR flow in the
+  public API).
+- ALPN is stripped on the decrypted sessions: header insertion did not reach HTTP/2 requests
+  (live, PAN-OS 12.2.4). QUIC is blocked for the same users.
+
 ## Consequences / risks
 
 - Active/Passive cross-AZ failover for a public EIP is the trickiest AWS-specific
