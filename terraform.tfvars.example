@@ -147,6 +147,7 @@ enable_custom_domain = false
 # enable_panel            = true
 # panel_hostname          = "panel"                    # -> https://panel.<zone>/
 # panel_enable_failover   = false                      # true = panel operators may stop/start the firewalls
+# panel_fvp_demo          = false                      # true = FVP demo page + panel -> Spoke 1 route (phase2 fvp_enabled)
 # panel_alb_ingress_cidrs = ["0.0.0.0/0"]              # narrow to your addresses
 
 # --- HTTPS test website + AWS WAF ---

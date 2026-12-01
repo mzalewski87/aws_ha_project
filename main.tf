@@ -104,6 +104,7 @@ module "region_a" {
   create_guacamole        = local.guac_on
   create_panel            = local.panel_on
   panel_enable_failover   = var.panel_enable_failover
+  panel_fvp_demo          = var.panel_fvp_demo
   panel_alb_ingress_cidrs = var.panel_alb_ingress_cidrs
   panel_ga_arn            = var.enable_global_accelerator ? module.global_accelerator[0].accelerator_arn : ""
   app_nlb_cloudfront_only = var.app_nlb_cloudfront_only

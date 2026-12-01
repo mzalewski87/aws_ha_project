@@ -317,6 +317,11 @@ variable "panel_remote_pairs" {
   default = {}
 }
 
+variable "panel_fvp_demo" {
+  description = "Frontier Virtual Patching demo from the panel: route the panel subnets to Spoke 1 through the TGW (firewall-inspected) and show the FVP page, targeting the Spoke 1 Apache server."
+  type        = bool
+  default     = false
+}
 variable "panel_ga_arn" {
   description = "Global Accelerator ARN for the panel's topology view (empty = none)."
   type        = string

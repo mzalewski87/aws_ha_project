@@ -97,11 +97,12 @@ fw_step() {
           | sed -E 's/.*<phash>([^<]+)<\/phash>.*/\1/')"
     [ -n "$hash" ] && [[ "$hash" != *"<"* ]] || die "password hash request failed on $ip"
     # Role: XML-API operational commands ON (status, `test security-policy-match`, list
-    # samples) but configuration reads/writes, commit, export and import OFF. `superreader`
-    # is not enough: it cannot run those op commands through the XML API.
+    # samples) and log READS ON (the FVP demo reads the threat log back), but configuration
+    # reads/writes, commit, export and import OFF. `superreader` is not enough: it cannot run
+    # those op commands through the XML API.
     res="$(fw_api "$lp" --data-urlencode type=config --data-urlencode action=set --data-urlencode "key=$key" \
           --data-urlencode "xpath=/config/shared/admin-role/entry[@name='panel-ro']" \
-          --data-urlencode "element=<role><device><cli>superreader</cli><webui><dashboard>disable</dashboard></webui><xmlapi><report>disable</report><log>disable</log><config>disable</config><op>enable</op><commit>disable</commit><export>disable</export><import>disable</import></xmlapi></device></role>")"
+          --data-urlencode "element=<role><device><cli>superreader</cli><webui><dashboard>disable</dashboard></webui><xmlapi><report>disable</report><log>enable</log><config>disable</config><op>enable</op><commit>disable</commit><export>disable</export><import>disable</import></xmlapi></device></role>")"
     grep -q 'status="success"' <<<"$res" || die "creating the panel-ro role on $ip failed: $res"
     # Re-create the user from scratch so a previous superreader assignment cannot linger.
     fw_api "$lp" --data-urlencode type=config --data-urlencode action=delete --data-urlencode "key=$key" \

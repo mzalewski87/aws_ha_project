@@ -150,6 +150,19 @@ control, without decrypting anything else.
 - ALPN is stripped on the decrypted sessions: header insertion did not reach HTTP/2 requests
   (live, PAN-OS 12.2.4). QUIC is blocked for the same users.
 
+### D14 — Frontier Virtual Patching as an optional module with an in-panel demo (path B)
+FVP is enabled by a Vulnerability Protection profile made in the SCM UI (the checkbox is not in
+the API or the `scm` provider) and carried by `lab-threat-prevention`; `fvp_enabled` guards
+against the predefined profile and adds the rule for the demo session. Licence (ATP Plus),
+Advanced Forwarding and the SCM release are prerequisites outside Terraform and are shown, per
+unit, on the panel's FVP page.
+- **Trigger: a real session, not tcpreplay.** PANW's demo replays a capture through a virtual
+  wire; this design is layer 3 behind a TGW. The panel extracts the client bytes from an
+  operator-uploaded capture and sends them over a fresh TCP connection to the Spoke 1 server
+  through the firewalls, then reads the threat log back (`panel_fvp_demo`). No new hosts or
+  interfaces; fidelity versus tcpreplay is to be confirmed live.
+- The demo capture and threat id are supplied at run time and never committed.
+
 ## Consequences / risks
 
 - Active/Passive cross-AZ failover for a public EIP is the trickiest AWS-specific

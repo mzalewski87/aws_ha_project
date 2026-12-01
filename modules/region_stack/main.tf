@@ -201,6 +201,10 @@ module "transit_gateway" {
     if local.create_panel && startswith(k, "panel-") },
     { for k, rt in module.vpc_mgmt.route_table_ids : "mgmt-panel-${k}" => { route_table_id = rt, destination_cidr_block = local.s2 }
     if local.create_panel && startswith(k, "panel-") },
+    # FVP demo: panel -> Spoke 1 Apache, hairpinned through the security attachment so the
+    # firewalls inspect the demo session (rule panel-fvp-demo in phase2-scm-config).
+    { for k, rt in module.vpc_mgmt.route_table_ids : "mgmt-panel-s1-${k}" => { route_table_id = rt, destination_cidr_block = local.s1 }
+    if local.create_panel && var.panel_fvp_demo && startswith(k, "panel-") },
     { for k, rt in module.vpc_security.route_table_ids : "sec-${k}" => { route_table_id = rt, destination_cidr_block = local.mg }
     if startswith(k, "mgmt-") },
     { for k, rt in module.vpc_security.route_table_ids : "sec-spoke2-${k}" => { route_table_id = rt, destination_cidr_block = local.s2 }
@@ -343,6 +347,8 @@ module "panel" {
     }
   }, var.panel_remote_pairs)
   gp_portal_fqdn = var.panel_gp_fqdn
+  # Same address as module.spoke1_app's private_ip (a literal, not a reference: see topology).
+  fvp_demo_target = var.panel_fvp_demo ? cidrhost(local.spoke1_subnets["workload"].cidrs[0], 10) : ""
 
   tags = var.tags
 

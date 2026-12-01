@@ -11,13 +11,18 @@ Viewers (AD group PANEL_ADMIN_GROUP) only read:
 Operators (PANEL_OPERATOR_GROUP; no need to be in PANEL_ADMIN_GROUP too) see the same and may
 run failover tests: HA suspend/restore and EC2 stop/start of the two firewall instances only
 (that is all the hosts' IAM role allows).
+Optional Frontier Virtual Patching demo (topology parameter "fvp", root panel_fvp_demo): operators
+upload a demo capture; the panel sends what its client sent over a real TCP session to a fixed lab
+server through the firewalls and reads the threat log back (fvp_core.py).
 Runs are stored in DynamoDB so both panel hosts show the same progress and history. Every action
 is written to the audit log (one JSON line per event on stdout).
 """
 import base64
+import hashlib
 import json
 import os
 import secrets
+import socket
 import sys
 import threading
 import time
@@ -29,6 +34,7 @@ from ldap3.core.exceptions import LDAPException
 from ldap3.utils.conv import escape_filter_chars
 
 import failover_core as fo
+import fvp_core as fv
 import panel_core as core
 
 CFG = {
@@ -53,6 +59,9 @@ CFG = {
     "fw_user": os.environ.get("PANEL_FW_USER", ""),
     "fw_password": os.environ.get("PANEL_FW_PASSWORD", ""),
     "spoke_host": os.environ.get("PANEL_SPOKE_HOST", "10.12.0.10"),
+    # FVP demo: {"enabled": true, "target": "<lab server ip>", "port": 80} from the topology
+    # parameter, so switching it on or off never replaces the hosts. Empty = page hidden.
+    "fvp": {},
 }
 
 # Pairs: {"a": {"label", "region", "eip_allocation_id", "public_ip", "units": {name: {ip, id,
@@ -91,6 +100,7 @@ def load_topology():
             CFG["topo"] = _normalise({"pairs": data.get("pairs", {})})
             CFG["ga_arn"] = data.get("ga_arn", "") or CFG["ga_arn"]
             CFG["fw_ips"] = list(data.get("fw_ips") or CFG["fw_ips"])
+            CFG["fvp"] = data.get("fvp") or {}
         except Exception as exc:
             print(json.dumps({"event": "topology_param_error", "error": f"{type(exc).__name__}: {exc}"[:300]}), flush=True)
 
@@ -104,7 +114,8 @@ TIMEOUT_CONNECT = 3             # fail fast on an unreachable firewall (a stoppe
 app = Flask(__name__)
 app.secret_key = os.environ["PANEL_SESSION_SECRET"]
 app.config.update(SESSION_COOKIE_SECURE=True, SESSION_COOKIE_HTTPONLY=True,
-                  SESSION_COOKIE_SAMESITE="Strict", PERMANENT_SESSION_LIFETIME=1800)
+                  SESSION_COOKIE_SAMESITE="Strict", PERMANENT_SESSION_LIFETIME=1800,
+                  MAX_CONTENT_LENGTH=fv.MAX_PCAP + 64 * 1024)  # the only upload: the FVP demo capture
 limiter = core.RateLimiter(limit=5, window=600)
 _keys = {}  # firewall ip -> (api key, time obtained)
 
@@ -231,7 +242,7 @@ nav a{margin-right:1rem}.card{border:1px solid #8884;border-radius:8px;padding:1
 input,select,button{padding:.4rem .6rem;margin:.2rem 0;font:inherit}.err{color:#c0392b}.ok{color:#1e8e3e}
 code{background:#8882;padding:.1rem .3rem;border-radius:4px}table{border-collapse:collapse}td,th{padding:.3rem .8rem;border-bottom:1px solid #8884;text-align:left}</style>
 <h1>Lab admin panel</h1>
-{% if session.user %}<nav><a href="{{ url_for('home') }}">Status</a><a href="{{ url_for('simulate') }}">Policy simulation</a><a href="{{ url_for('failover') }}">Failover tests</a>
+{% if session.user %}<nav><a href="{{ url_for('home') }}">Status</a><a href="{{ url_for('simulate') }}">Policy simulation</a><a href="{{ url_for('failover') }}">Failover tests</a>{% if fvp_on %}<a href="{{ url_for('fvp') }}">FVP demo</a>{% endif %}
 <span style="float:right">{{ session.user }} · <a href="{{ url_for('logout') }}">log out</a></span></nav>{% endif %}
 {{ body|safe }}"""
 
@@ -239,7 +250,7 @@ code{background:#8882;padding:.1rem .3rem;border-radius:4px}table{border-collaps
 def page(body_template, **ctx):
     from flask import render_template_string as rts
     body = rts(body_template, csrf=csrf_token(), **ctx)
-    return rts(PAGE, body=body)
+    return rts(PAGE, body=body, fvp_on=fvp_enabled())
 
 
 @app.get("/health")
@@ -922,6 +933,314 @@ Align do not ask for a fresh sign-in.</p></form>{% endif %}
 <div class=card><h2>History</h2><div id=history><p class=muted>Loading</p></div></div>
 <script type=application/json id=fo-data>{{ meta|tojson }}</script>
 <script src="{{ url_for('static', filename='failover.js') }}"></script>""", meta=meta, message=message)
+
+
+# ---- Frontier Virtual Patching demo (optional) ------------------------------------------------
+FVP_LOG_WAIT = 300   # seconds to wait for the threat log entry (cloud verdict + log write)
+
+
+def fvp_enabled():
+    load_topology()
+    f = CFG.get("fvp") or {}
+    return bool(f.get("enabled") and f.get("target"))
+
+
+def fvp_target():
+    f = CFG["fvp"]
+    return core.valid_ipv4(f["target"]), int(f.get("port", 80))
+
+
+class FvpStore:
+    """The uploaded capture and the demo runs, in the runs table under their own keys and in an
+    "fvp" attribute (never "doc"), so the failover history (RunStore.recent) does not see them."""
+
+    PCAP = "fvp-pcap"
+    PREFIX = "fvp-run#"
+
+    def __init__(self, table):
+        self.table = table
+        self._mem = {}
+
+    def _put(self, key, doc):
+        if not self.table:
+            self._mem[key] = doc
+            return
+        aws_client("dynamodb").put_item(TableName=self.table, Item={
+            "id": {"S": key}, "started": {"N": str(doc.get("started", time.time()))},
+            "updated": {"N": str(time.time())}, "fvp": {"S": json.dumps(doc)}})
+
+    def put_pcap(self, doc):
+        self._put(self.PCAP, doc)
+
+    def get_pcap(self):
+        if not self.table:
+            return self._mem.get(self.PCAP)
+        it = aws_client("dynamodb").get_item(TableName=self.table, Key={"id": {"S": self.PCAP}}).get("Item")
+        return json.loads(it["fvp"]["S"]) if it and "fvp" in it else None
+
+    def put_run(self, doc):
+        try:
+            self._put(self.PREFIX + doc["id"], doc)
+        except Exception as exc:  # never break a run because of the history
+            print(json.dumps({"event": "store_error", "error": str(exc)[:200]}), flush=True)
+
+    def runs(self, limit=10):
+        if not self.table:
+            docs = [v for k, v in self._mem.items() if k.startswith(self.PREFIX)]
+        else:
+            docs, kwargs = [], {"TableName": self.table, "FilterExpression": "begins_with(#i, :p)",
+                                "ExpressionAttributeNames": {"#i": "id"},
+                                "ExpressionAttributeValues": {":p": {"S": self.PREFIX}}}
+            try:
+                while True:
+                    r = aws_client("dynamodb").scan(**kwargs)
+                    for it in r.get("Items", []):
+                        d = json.loads(it["fvp"]["S"])
+                        if d.get("status") == "running" and time.time() - float(it["updated"]["N"]) > STORE.STALE:
+                            d["status"] = "interrupted"
+                        docs.append(d)
+                    if "LastEvaluatedKey" not in r:
+                        break
+                    kwargs["ExclusiveStartKey"] = r["LastEvaluatedKey"]
+            except Exception as exc:
+                print(json.dumps({"event": "store_error", "error": str(exc)[:200]}), flush=True)
+        return sorted(docs, key=lambda d: d["started"], reverse=True)[:limit]
+
+
+FVP_STORE = FvpStore(CFG["runs_table"])
+FVP = {"job": None}
+_fvp_ready = {"ts": 0.0, "data": None}
+
+
+def home_units():
+    """Units of this region's pair (the demo traffic crosses this region's firewalls)."""
+    us = {n: u for n, u in units().items() if u.get("region") == CFG["region"]}
+    return us or units()
+
+
+def fvp_readiness():
+    """Per unit: versions, ATP Plus licence, Advanced Forwarding (cached a minute). Each probe is
+    best effort: a command the panel-ro role may not run shows as "unknown", not as an error."""
+    if _fvp_ready["data"] is not None and time.time() - _fvp_ready["ts"] < 60:
+        return _fvp_ready["data"]
+    rows = []
+    for name, u in sorted(home_units().items()):
+        row = {"unit": name, "ip": u["ip"]}
+        try:
+            row.update(fv.parse_versions(fw_op(u["ip"], core.INFO_CMD, timeout=8)))
+            row["state"] = core.parse_ha(fw_op(u["ip"], core.HA_CMD, timeout=8)).get("state")
+        except Exception as exc:
+            row["error"] = safe_error(exc)
+            rows.append(row)
+            continue
+        try:
+            row["atp_plus"] = "yes" if fv.parse_license(fw_op(u["ip"], fv.LICENSE_CMD, timeout=15))["atp_plus"] else "no"
+        except Exception:
+            row["atp_plus"] = "unknown"
+        try:
+            row["forwarding"] = fv.forwarding_state(fw_op(u["ip"], fv.FORWARDING_CMD, timeout=15))
+        except Exception:
+            row["forwarding"] = "unknown"
+        rows.append(row)
+    _fvp_ready.update(ts=time.time(), data=rows)
+    return rows
+
+
+def fvp_send(host, port, payload):
+    """Send the capture's client bytes over a real TCP session; classify what came back."""
+    t0 = time.time()
+    try:
+        sock = socket.create_connection((host, port), timeout=5)
+    except OSError as exc:
+        return {"kind": "connect_failed", "error": type(exc).__name__}
+    try:
+        sock.settimeout(10)
+        try:
+            sock.sendall(payload)
+            data = sock.recv(4096)
+        except (ConnectionResetError, BrokenPipeError):
+            return {"kind": "reset", "ms": int((time.time() - t0) * 1000)}
+        except socket.timeout:
+            return {"kind": "timeout"}
+        if not data:
+            return {"kind": "closed"}
+        return {"kind": "response", "first_line": data.split(b"\r\n", 1)[0][:120].decode("latin-1")}
+    finally:
+        sock.close()
+
+
+def fvp_logs(ip, query):
+    """Run one threat-log query on a firewall and wait for it; returns the entries."""
+    text = fw_call(ip, {"type": "log", "log-type": "threat", "nlogs": "50", "dir": "backward", "query": query}, timeout=20)
+    err = core.api_error(text)
+    if err:
+        raise core.ValidationError(err)
+    job = fv.parse_log_job(text)
+    for _ in range(20):
+        done, rows = fv.parse_log_entries(fw_call(ip, {"type": "log", "action": "get", "job-id": job}, timeout=20))
+        if done:
+            return rows
+        time.sleep(2)
+    raise core.ValidationError("the threat-log query did not finish")
+
+
+def fvp_run(run_id, user, pcap):
+    host, port = fvp_target()
+    doc = {"id": run_id, "started": time.time(), "user": user, "status": "running", "steps": [],
+           "target": f"{host}:{port}", "threat_id": pcap.get("threat_id", ""), "pcap": pcap.get("name", ""),
+           "send": None, "logs": [], "firewall": None}
+    FVP["job"] = doc
+
+    def step(msg, ok=None):
+        doc["steps"].append({"t": round(time.time() - doc["started"], 1), "msg": msg, "ok": ok})
+        FVP_STORE.put_run(doc)
+
+    try:
+        ip = active_ip()
+        if not ip:
+            raise core.ValidationError("no firewall configured")
+        doc["firewall"] = ip
+        step(f"active firewall of this region: {ip}")
+        # Log times are in the firewall's own zone; start the window a minute before "now" there.
+        since = fv.shift_clock(fv.parse_clock(fw_op(ip, fv.CLOCK_CMD, timeout=8)), -60)
+        step(f"threat log window starts at {since} (firewall time)")
+        payload = base64.b64decode(pcap["payload_b64"])
+        doc["send"] = fvp_send(host, port, payload)
+        step(f"sent {len(payload)} bytes to {host}:{port}: {fv.classify_send(doc['send'])}",
+             ok=doc["send"]["kind"] != "connect_failed")
+        if doc["send"]["kind"] == "connect_failed":
+            raise core.ValidationError("the demo session never reached the server: check the route "
+                                       "(panel_fvp_demo), the firewall rule (fvp_enabled) and the server")
+        query = fv.threat_log_query(host, since, doc["threat_id"])
+        deadline, waited = time.time() + FVP_LOG_WAIT, 0
+        while True:
+            STORE.renew_lease(run_id)
+            rows = fvp_logs(ip, query)
+            if rows:
+                doc["logs"] = rows[:20]
+                step(f"{len(rows)} threat log entr{'y' if len(rows) == 1 else 'ies'} for this session", ok=True)
+                break
+            if time.time() >= deadline:
+                step(f"no threat log entry after {FVP_LOG_WAIT} s (FVP not enabled on the profile, "
+                     "Advanced Forwarding off, or no ATP Plus licence)", ok=False)
+                break
+            waited += 15
+            if waited % 60 == 0:
+                step(f"no entry yet ({waited} s)")
+            time.sleep(15)
+        doc["status"] = "done"
+    except Exception as exc:
+        doc["status"] = "failed"
+        step("error: " + safe_error(exc), ok=False)
+    finally:
+        doc["finished"] = time.time()
+        FVP_STORE.put_run(doc)
+        STORE.release_lease(run_id)
+        print(json.dumps({"event": "fvp_finished", "user": user, "status": doc["status"],
+                          "send": (doc["send"] or {}).get("kind"), "logs": len(doc["logs"])}), flush=True)
+
+
+@app.get("/fvp/status")
+def fvp_status():
+    if not logged_in():
+        abort(401)
+    job = FVP["job"]
+    runs = FVP_STORE.runs(10)
+    if job is not None and job["status"] == "running":
+        runs = [job] + [r for r in runs if r["id"] != job["id"]]
+    return jsonify({"runs": runs})
+
+
+@app.route("/fvp", methods=["GET", "POST"])
+def fvp():
+    gate = need_login()
+    if gate:
+        return gate
+    if not fvp_enabled():
+        abort(404)
+    operator = session.get("role") == "operator"
+    message = None
+    if request.method == "POST":
+        check_csrf()
+        action = request.form.get("action", "")
+        if not operator:
+            audit("fvp_denied", action=action)
+            abort(403)
+        if action == "upload":
+            f = request.files.get("pcap")
+            try:
+                data = f.read(fv.MAX_PCAP + 1) if f else b""
+                parsed = fv.client_payload(data)
+                tid = fv.valid_threat_id(request.form.get("threat_id", ""))
+                pdoc = {"name": fv.safe_filename(f.filename),
+                        "sha256": hashlib.sha256(data).hexdigest(), "size": len(data),
+                        "payload_b64": base64.b64encode(parsed["payload"]).decode(),
+                        "payload_len": len(parsed["payload"]), "server_port": parsed["server_port"],
+                        "orig_client": parsed["client"], "orig_server": parsed["server"],
+                        "packets": parsed["packets"], "threat_id": tid, "by": session["user"],
+                        "started": time.time()}
+                FVP_STORE.put_pcap(pdoc)
+                audit("fvp_pcap_upload", sha256=pdoc["sha256"], size=pdoc["size"], payload=pdoc["payload_len"])
+                message = f"Capture stored: {pdoc['payload_len']} bytes of client data will be sent."
+            except (fv.PcapError, ValueError, core.ValidationError) as exc:
+                message = f"Capture not usable: {exc}"
+            except Exception as exc:
+                print(json.dumps({"event": "store_error", "error": str(exc)[:200]}), flush=True)
+                message = "The capture could not be stored."
+        elif action == "run":
+            try:
+                pcap = FVP_STORE.get_pcap()
+            except Exception:
+                pcap = None
+            if not pcap:
+                message = "Upload a demo capture first."
+            else:
+                with RUN_LOCK:
+                    try:
+                        busy = (RUN["job"] is not None and RUN["job"].status == "running") or \
+                               (FVP["job"] is not None and FVP["job"]["status"] == "running")
+                        run_id = f"{int(time.time())}-fvp"
+                        if busy or not STORE.take_lease(run_id, session["user"]):
+                            message = "A test is already running."
+                        else:
+                            audit("fvp_start", sha256=pcap.get("sha256"), threat_id=pcap.get("threat_id"))
+                            threading.Thread(target=fvp_run, args=(run_id, session["user"], pcap), daemon=True).start()
+                            message = "Started. Progress appears below."
+                    except StoreError:
+                        message = "The run store is unavailable, so a test cannot be started safely."
+    try:
+        pcap = FVP_STORE.get_pcap()
+    except Exception:
+        pcap = None
+    host, port = fvp_target()
+    meta = {"operator": operator, "target": f"{host}:{port}"}
+    return page("""<div class=card><h2>Frontier Virtual Patching: readiness of this region's firewalls</h2>
+<table><tr><th>Unit<th>HA<th>PAN-OS<th>Content<th>ATP Plus<th>Advanced Forwarding</tr>
+{% for r in ready %}<tr><td>{{ r.unit }} <span class=muted>{{ r.ip }}</span>
+{% if r.error %}<td colspan=5 class=err>{{ r.error }}{% else %}<td>{{ r.state }}<td>{{ r['sw-version'] }}<td>{{ r['app-version'] }}
+<td class="{{ 'ok' if r.atp_plus == 'yes' else 'err' if r.atp_plus == 'no' }}">{{ r.atp_plus }}
+<td class="{{ 'ok' if r.forwarding == 'enabled' else 'err' if r.forwarding == 'disabled' }}">{{ r.forwarding }}{% endif %}</tr>{% endfor %}</table>
+<p class=muted>FVP needs PAN-OS 12.2.4+, current content, the ATP Plus licence, Advanced Forwarding on every unit, and a
+Vulnerability Protection profile with FVP ticked in the security profile group of the matching rule. "unknown" = the
+panel's read-only role may not run that check; verify on the CLI.</p></div>
+<div class=card><h2>Demo capture</h2>
+{% if pcap %}<p>Stored: <code>{{ pcap.name }}</code>, {{ pcap.size }} bytes, sha256 <code>{{ pcap.sha256[:16] }}</code>…,
+{{ pcap.packets }} packets; client data {{ pcap.payload_len }} bytes (originally {{ pcap.orig_client }} → {{ pcap.orig_server }});
+expected threat id: {{ pcap.threat_id or 'any' }}; uploaded by {{ pcap.by }}.</p>{% else %}<p class=muted>No capture uploaded yet.</p>{% endif %}
+{% if meta.operator %}<form method=post enctype=multipart/form-data><input type=hidden name=csrf value="{{ csrf }}">
+<label>Capture (.pcap / .pcapng, from your Palo Alto Networks contact) <input type=file name=pcap accept=".pcap,.pcapng,.cap" required></label><br>
+<label>Expected threat id (optional) <input name=threat_id size=10 inputmode=numeric></label>
+<button name=action value=upload>Upload</button></form>{% endif %}</div>
+<div class=card><h2>Run the demo</h2>
+<p>The panel sends the capture's client data over a <b>real TCP session</b> to <code>{{ meta.target }}</code>.
+The session crosses this region's firewalls (rule <code>panel-fvp-demo</code>), then the panel reads the active unit's
+threat log for that destination.</p>
+{% if meta.operator %}<form method=post><input type=hidden name=csrf value="{{ csrf }}"><button name=action value=run>Send the demo session</button></form>
+{% else %}<p class=err>Your account is not an operator, so the demo cannot be started.</p>{% endif %}
+{% if message %}<p><b>{{ message }}</b></p>{% endif %}</div>
+<div class=card><h2>Runs</h2><div id=fvp-runs><p class=muted>Loading</p></div></div>
+<script type=application/json id=fvp-data>{{ meta|tojson }}</script>
+<script src="{{ url_for('static', filename='fvp.js') }}"></script>""", ready=fvp_readiness(), pcap=pcap, meta=meta, message=message)
 
 
 if __name__ == "__main__":

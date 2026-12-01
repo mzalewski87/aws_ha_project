@@ -209,11 +209,12 @@ resource "aws_ssm_parameter" "topology" {
   name = "/panel/${var.name_prefix}/topology"
   type = "String"
   tier = "Standard"
-  value = jsonencode({
+  # The "fvp" key only exists when the demo is on, so the value is unchanged without it.
+  value = jsonencode(merge({
     pairs  = var.pairs
     ga_arn = var.ga_arn
     fw_ips = var.fw_mgmt_ips
-  })
+  }, var.fvp_demo_target == "" ? {} : { fvp = { enabled = true, target = var.fvp_demo_target, port = 80 } }))
   tags = var.tags
 }
 

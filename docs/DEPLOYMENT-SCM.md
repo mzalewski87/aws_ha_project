@@ -35,8 +35,9 @@
 > - GP session behaviour *during* a failover (only the state after it was checked).
 > - SSL decryption beyond the optional SaaS tenant-control scope ([run D](#optional-run-d--saas-tenant-control-ssl-forward-proxy--header-insertion)).
 > - The root CA's CRL in AD (see [PKI](#pki-notes)).
-> - Frontier Virtual Patching (licence/version prerequisites only; it cannot be triggered on
->   demand).
+> - Frontier Virtual Patching end to end: the optional module and the panel's demo trigger are
+>   in place, but the lab units lack the ATP Plus licence and Advanced Forwarding (checked
+>   2026-12-01); see [Frontier Virtual Patching](#frontier-virtual-patching).
 >
 > Path A (Panorama, [DEPLOYMENT.md](DEPLOYMENT.md)) is unchanged.
 
@@ -781,44 +782,74 @@ only works when the rule is created, so an existing rule has to be recreated.
 ### Frontier Virtual Patching
 
 Sources: PANW *Configure Frontier Virtual Patching (Strata Cloud Manager)*, *Configure Advanced
-Forwarding Settings* and the solution guide *Protecting Vulnerable Systems by Using Frontier
-Virtual Patching* (2026). Everything below was checked against them and the live lab.
+Forwarding Settings*, the solution guide *Protecting Vulnerable Systems by Using Frontier Virtual
+Patching* (2026), checked against the live lab.
 
 **FVP is a checkbox in a Vulnerability Protection profile**: tab *Frontier Virtual Patching* →
 *Enable Pre-emptive Protections with Frontier Virtual Patching*, plus an action per severity
-(Critical/High/Medium zero-day; default `alert`, the guide uses `reset-both`). A profile group with
-the predefined `best-practice` profile does **not** enable it: that profile is read-only and has
-the checkbox off (seen live 2026-11-21, after `lab-threat-prevention` had been called "enforcing
-FVP" by mistake).
+(Critical/High/Medium zero-day; default `alert`, `reset-both` recommended). The predefined
+`best-practice` profile is read-only with the checkbox off, so `lab-threat-prevention` alone does
+**not** enable FVP.
 
-Prerequisites (all from the PANW docs):
-- Advanced Threat Prevention Plus licence and **PAN-OS 12.2.4+**; content `9157-10279` or later.
-- **SCM 2026.r4 or later** (solution guide).
-- **Advanced Forwarding active on every firewall.** It is the default only on new images; a
-  firewall *upgraded* to 12.2.2+ keeps it **disabled**. All four lab units (image 12.2.3, upgraded
-  to 12.2.4) answered `Advanced Forwarding is not enabled`. Enable it in SCM: *Network & Device →
-  Device Setup → Content-ID → Cloud Content Settings → Enable Advanced Forwarding*, push, then
-  check each unit:
-  ```
-  debug dataplane pae show connections list active    # docs: at least 4 ACTIVE on VM-Series
-  ```
-  The lab's service account gets HTTP 403 on `/config/device/v1/content-cloud-settings`, so this
-  is a UI step.
-- Inspection must see the payload: the docs assume SSL inbound decryption. The lab's protected
-  server (Apache in Spoke 1) is reached over plain HTTP (CloudFront origin `http-only`, port 80),
-  so it is inspectable without decryption.
+#### Prerequisites and their state in the lab (read on the units 2026-12-01)
 
-Enabling it in this lab:
-1. SCM UI, scope **Global** (the guide's choice, so any folder can use it): clone `best-practice`
-   in *Security Services → Vulnerability Protection*, name it `best-practice-FVP`, tick FVP, set
-   the three actions, Save. The checkbox is not in the public SCM API (fields are dropped
-   silently) nor in the `scm` provider 1.0.13. Saving the clone in the **folder** instead failed
-   with `cloud-inline-avp unexpected node here` (2026-11-21, unresolved).
-2. `phase2-scm-config/terraform.tfvars`: `threat_vulnerability_profile = "best-practice-FVP"`;
-   apply; `scm-push.sh`. `lab-threat-prevention` (on every allow rule) then carries it.
-3. Verify: the profile used by the group shows the checkbox ticked; detections appear in
-   *Incidents & Alerts → Log Viewer → Network/Threat*, filter Threat Name = *Pre-Disclosure
-   Vulnerability Exploit*.
+| Prerequisite | Lab state | How to check |
+|---|---|---|
+| PAN-OS 12.2.4+ | OK, all 4 units | SCM device list / `show system info` |
+| Content 9157-10279 or later | OK (9174-10361) | `show system info` (app-version) |
+| **ATP Plus licence** | **missing**: units carry *Adv Threat Prevention* only | `request license info` must list *Advanced Threat Prevention Plus* (description *ATPPlus*) |
+| SCM release with FVP (2026.r4 per the solution guide; earlier only when PANW enables it for the tenant) | tenant-dependent | the FVP section appears in a Vulnerability Protection profile |
+| **Advanced Forwarding** on every unit | **off** (units upgraded to 12.2.x keep it off) | `debug dataplane pae show connections list active` (at least 4 ACTIVE on VM-Series), `show paed cloud-status` (discovery *Connected*), `show ctd-agent status security-client` (WifUpload *Disabled due to Advanced Forwarding Mode*) |
+| FVP FQDNs reachable | check after enabling | `show paed fqdns` |
+| VP profile with FVP ticked, in the group on the rules | not yet (needs the two above) | SCM UI; `threat_vulnerability_profile` |
+| Logs to Strata Logging Service | OK (rules log to Cortex Data Lake) | Log Viewer shows the threat entries and the cloud report |
+
+ATP Plus: in the Customer Support Portal edit the VM-Series deployment profile, select *Advanced
+Threat Prevention Plus* and clear *Advanced Threat Prevention* (only one can be selected), then
+fetch the licence on every unit. Check the credit cost first.
+
+Advanced Forwarding: SCM UI, *Network & Device → Device Setup → Content-ID → Content Cloud
+Settings → Enable Advanced Forwarding*, push. The lab's service account gets HTTP 403 on
+`/config/device/v1/content-cloud-settings`, and neither the API nor the `scm` provider (1.0.13,
+1.0.14 beta) has the field, so it is a UI step. **Check after enabling** that the PAE
+connections come up: they are opened from the data plane, and on AWS an untrust interface
+address without an EIP cannot reach the internet (the IGW drops it, as in the path A NAT lesson).
+If they stay down, give the connections a source with a public address (service route / SNAT to
+the floating `.100`).
+
+#### Enabling it (module, off by default)
+
+1. SCM UI: clone `best-practice` in *Security Services → Vulnerability Protection* (scope
+   **Global**), tick FVP, set the three actions to `reset-both`, Save. Saving a clone in the
+   **folder** failed once with `cloud-inline-avp unexpected node here` (2026-11-21).
+2. `phase2-scm-config/terraform.tfvars`: `threat_vulnerability_profile = "<the clone>"` and
+   `fvp_enabled = true`; apply; `scm-push.sh`. `fvp_enabled` refuses the predefined
+   `best-practice` and adds rule `panel-fvp-demo` (see the demo below).
+3. Verify the group's profile shows the checkbox ticked; detections appear in *Incidents & Alerts
+   → Log Viewer → Network/Threat*, threat name *Pre-Disclosure Vulnerability Exploit*.
+
+#### Demo trigger from the admin panel (`panel_fvp_demo`)
+
+PANW demonstrates FVP by replaying a synthetic demo capture with `tcpreplay` through a virtual
+wire. This lab's firewalls are layer 3 behind the TGW, so the panel does the equivalent with a
+real session: it extracts the client's bytes from the capture and sends them over a fresh TCP
+connection to the Spoke 1 Apache server, through the firewalls, then reads the active unit's
+threat log for that destination.
+
+- Root `panel_fvp_demo = true`: route panel subnets → Spoke 1 via the TGW (inspected) and the
+  *FVP demo* page. The switch travels in the panel's SSM topology parameter, so toggling it does
+  not replace the panel hosts (new panel code does, once).
+- `phase2-scm-config` `fvp_enabled = true`: rule `panel-fvp-demo` (panel subnets → Spoke 1,
+  `web-browsing`, `lab-threat-prevention`). Without it the session hits `deny-all`.
+- `scripts/panel-setup.sh fw`: the `panel-ro` role now also reads logs (re-run it once).
+- Page: readiness per unit (PAN-OS, content, ATP Plus, Advanced Forwarding; "unknown" when the
+  read-only role may not run a check), upload of the demo capture (.pcap/.pcapng) with an optional
+  expected threat id, *Send the demo session* (operators), and the runs with the matching
+  threat-log entries (action, rule, cloud report id). Runs share the failover lease, so a demo
+  never runs during a failover test.
+- The demo capture and its threat id come from your Palo Alto Networks contact and are uploaded at
+  run time; nothing of them is in this repository. Whether a replayed session triggers the demo
+  signature exactly like `tcpreplay` does is to be confirmed once the prerequisites are met.
 
 `lab-threat-prevention` itself (`threat_prevention = true`, default) attaches Vulnerability
 Protection, Anti-Spyware and Antivirus/WildFire to every allow rule. URL Filtering and File
@@ -826,9 +857,9 @@ Blocking are left out on purpose (their best-practice profiles break DC updates 
 downloads). Without the group, rules match App-ID only (seen live 2026-11-19: every rule had an
 empty `profile_setting`).
 
-Pre-disclosure signatures **cannot be triggered on demand**. Content (Apps+Threats) must stay
-current: SCM's update schedule needs a role with device-settings rights (the lab's service account
-got HTTP 403), so update content with `scm-gp-local.sh content` or set the schedule in the SCM UI.
+Content (Apps+Threats) must stay current: SCM's update schedule needs a role with device-settings
+rights (the lab's service account got HTTP 403), so update content with `scm-gp-local.sh content`
+or set the schedule in the SCM UI.
 
 ### Admin panel (`modules/panel`, path B only)
 

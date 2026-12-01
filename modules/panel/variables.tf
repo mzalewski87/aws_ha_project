@@ -91,6 +91,11 @@ variable "gp_portal_fqdn" {
   type        = string
   default     = ""
 }
+variable "fvp_demo_target" {
+  description = "Frontier Virtual Patching demo: lab server (IPv4) the panel sends the demo session to, through the firewalls (port 80). Empty = no FVP page. Travels in the topology parameter, so toggling it never replaces the hosts."
+  type        = string
+  default     = ""
+}
 variable "ga_arn" {
   description = "Global Accelerator ARN in front of the portal (topology: endpoint health per region). Empty = no GA."
   type        = string

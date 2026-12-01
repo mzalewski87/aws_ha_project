@@ -21,4 +21,17 @@ scm_client_id = "<service-account>@<tsg>.iam.panserviceaccount.com"
 
 # --- Advanced IP Defense (PANW predefined IP lists): off | alert | block
 # ip_defense_mode = "off"
-# threat_prevention = true   # profile group lab-threat-prevention on every allow rule (Vulnerability Protection = FVP)
+# threat_prevention = true   # profile group lab-threat-prevention on every allow rule
+# threat_vulnerability_profile = "best-practice"  # FVP: a clone with FVP ticked, made in the SCM UI
+
+# --- Frontier Virtual Patching (optional; docs/DEPLOYMENT-SCM.md) ---
+# fvp_enabled      = false               # guard on the VP profile + rule panel-fvp-demo (root panel_fvp_demo)
+# fvp_demo_targets = ["10.12.0.10/32"]   # Spoke 1 Apache
+
+# --- SaaS tenant control (optional; run D in docs/DEPLOYMENT-SCM.md) ---
+# saas_tenant_control         = false
+# saas_decryption_enabled     = false     # true only once clients trust the AD CS root
+# saas_users                  = ["panw\\someuser"]
+# saas_google_allowed_domains = []        # Workspace domain(s)
+# saas_anthropic_org_ids      = []
+# saas_chatgpt_workspace_ids  = []

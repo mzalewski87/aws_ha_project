@@ -435,6 +435,12 @@ variable "panel_enable_failover" {
   default     = false
 }
 
+variable "panel_fvp_demo" {
+  description = "Frontier Virtual Patching demo in the panel (operators upload a demo capture; the panel replays its client data over a real session to the Spoke 1 Apache server through the firewalls and reads the threat log). Adds the panel -> Spoke 1 route via the TGW. Pair it with fvp_enabled in phase2-scm-config (rule panel-fvp-demo). Path B, needs enable_panel."
+  type        = bool
+  default     = false
+}
+
 variable "panel_alb_ingress_cidrs" {
   description = "CIDRs allowed to reach the panel ALB (443/80). The open internet by default (the AD login is the control); narrow it to your own addresses, especially with panel_enable_failover."
   type        = list(string)
