@@ -178,7 +178,8 @@ def client_payload(data):
 # ---- firewall commands and answers -------------------------------------------------------
 CLOCK_CMD = "<show><clock/></show>"
 LICENSE_CMD = "<request><license><info/></license></request>"
-FORWARDING_CMD = "<debug><dataplane><pae><show><connections><list><active/></list></connections></show></pae></dataplane></debug>"
+# `list active` takes a VALUE: <list><active/></list> is rejected ("... -> list is invalid", seen live).
+FORWARDING_CMD = "<debug><dataplane><pae><show><connections><list>active</list></connections></show></pae></dataplane></debug>"
 _CLOCK_RE = re.compile(r"(\w{3})\s+(\d{1,2})\s+(\d{2}):(\d{2}):(\d{2})\s+(?:\S+\s+)?(\d{4})")
 
 

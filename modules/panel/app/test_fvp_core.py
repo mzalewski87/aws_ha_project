@@ -166,6 +166,9 @@ class Firewall(unittest.TestCase):
         self.assertEqual(f.forwarding_state("<response><result>Advanced Forwarding is not enabled</result></response>"), "disabled")
         self.assertEqual(f.forwarding_state("<response><result>conn 1 ACTIVE\nconn 2 ACTIVE</result></response>"), "enabled")
         self.assertEqual(f.forwarding_state("<response><result></result></response>"), "unknown")
+        # the live answer of a 12.2.4 unit with Advanced Forwarding off
+        self.assertEqual(f.forwarding_state('<response status="success"><result>  <member>Advanced Forwarding is not enabled</member></result></response>'), "disabled")
+        self.assertIn("<list>active</list>", f.FORWARDING_CMD)
 
 
 if __name__ == "__main__":

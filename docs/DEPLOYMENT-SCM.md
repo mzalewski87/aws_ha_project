@@ -806,7 +806,10 @@ Patching* (2026), checked against the live lab.
 
 ATP Plus: in the Customer Support Portal edit the VM-Series deployment profile, select *Advanced
 Threat Prevention Plus* and clear *Advanced Threat Prevention* (only one can be selected), then
-fetch the licence on every unit. Check the credit cost first.
+fetch the licence on every unit (`request license fetch`). Check the credit cost first. A fetch
+that still returns *Adv Threat Prevention Sub* with the old issue date means the licensing server
+does not yet associate ATP Plus with that serial (seen 2026-12-01 right after the profile change):
+check that the units' serials belong to the edited profile, then fetch again.
 
 Advanced Forwarding: SCM UI, *Network & Device → Device Setup → Content-ID → Content Cloud
 Settings → Enable Advanced Forwarding*, push. The lab's service account gets HTTP 403 on
@@ -819,14 +822,22 @@ the floating `.100`).
 
 #### Enabling it (module, off by default)
 
-1. SCM UI: clone `best-practice` in *Security Services → Vulnerability Protection* (scope
-   **Global**), tick FVP, set the three actions to `reset-both`, Save. Saving a clone in the
-   **folder** failed once with `cloud-inline-avp unexpected node here` (2026-11-21).
+1. SCM UI: clone `best-practice` in *Security Services → Vulnerability Protection* (the lab
+   uses a folder clone, `best-practice-1`). The clone cannot be made through the API:
+   best-practice's informational/low rules use the default action, which the API reads back as
+   `"action": {}` and refuses on write, even as the documented `{"default": {}}` (seen live
+   2026-12-01). `bash scripts/scm-fvp-profile.sh <clone>` checks that its rules equal
+   best-practice and shows any FVP field once the API exposes one.
 2. `phase2-scm-config/terraform.tfvars`: `threat_vulnerability_profile = "<the clone>"` and
    `fvp_enabled = true`; apply; `scm-push.sh`. `fvp_enabled` refuses the predefined
-   `best-practice` and adds rule `panel-fvp-demo` (see the demo below).
-3. Verify the group's profile shows the checkbox ticked; detections appear in *Incidents & Alerts
-   → Log Viewer → Network/Threat*, threat name *Pre-Disclosure Vulnerability Exploit*.
+   `best-practice` and adds rule `panel-fvp-demo` (see the demo below). Until FVP is ticked
+   the clone behaves exactly like best-practice, so this can be done ahead of the SCM release.
+3. Once the SCM release shows the FVP section: open the clone, tick FVP, set the three actions
+   to `reset-both`, Save, push. (Saving FVP on a **folder** clone failed once with
+   `cloud-inline-avp unexpected node here`, 2026-11-21, before the release; if it fails again,
+   clone in the Global scope and point the variable there.)
+4. Detections appear in *Incidents & Alerts → Log Viewer → Network/Threat*, threat name
+   *Pre-Disclosure Vulnerability Exploit*, and on the panel's FVP page.
 
 #### Demo trigger from the admin panel (`panel_fvp_demo`)
 
@@ -841,7 +852,11 @@ threat log for that destination.
   not replace the panel hosts (new panel code does, once).
 - `phase2-scm-config` `fvp_enabled = true`: rule `panel-fvp-demo` (panel subnets → Spoke 1,
   `web-browsing`, `lab-threat-prevention`). Without it the session hits `deny-all`.
-- `scripts/panel-setup.sh fw`: the `panel-ro` role now also reads logs (re-run it once).
+- `scripts/panel-setup.sh fw`: the `panel-ro` role now also reads logs (re-run it once). It
+  needs a superuser on every unit; the temporary `gpapi` from B7 is gone after
+  `scm-gp-local.sh cleanup`, so recreate it per unit first (`FW_IP=<unit> GW_FQDN=gw-a.<zone>
+  CERT_CN=gp.<zone> bash scripts/scm-gp-local.sh admin`; GW_FQDN/CERT_CN are required even
+  though `admin` does not use them) and remove it again with `cleanup` afterwards.
 - Page: readiness per unit (PAN-OS, content, ATP Plus, Advanced Forwarding; "unknown" when the
   read-only role may not run a check), upload of the demo capture (.pcap/.pcapng) with an optional
   expected threat id, *Send the demo session* (operators), and the runs with the matching
