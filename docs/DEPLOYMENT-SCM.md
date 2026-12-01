@@ -862,6 +862,11 @@ threat log for that destination.
   expected threat id, *Send the demo session* (operators), and the runs with the matching
   threat-log entries (action, rule, cloud report id). Runs share the failover lease, so a demo
   never runs during a failover test.
+- MTU: EC2 hosts use jumbo frames (MSS ~8960) and the firewall interfaces have MTU 1500 without
+  MSS clamping, so a server's large answer through the firewalls was dropped (seen live: HTTP to
+  the Spoke 1 server from a panel host timed out with the default MSS and answered 200 with MSS
+  1360). The demo session therefore sets MSS 1360. Any other jumbo-frame host talking to a
+  server THROUGH the firewalls can hit the same; small exchanges (LDAP binds) are unaffected.
 - The demo capture and its threat id come from your Palo Alto Networks contact and are uploaded at
   run time; nothing of them is in this repository. Whether a replayed session triggers the demo
   signature exactly like `tcpreplay` does is to be confirmed once the prerequisites are met.

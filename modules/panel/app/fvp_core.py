@@ -16,7 +16,9 @@ capture and, optionally, the expected threat id at run time.
 """
 import ipaddress
 import re
+import socket
 import struct
+import time
 import xml.etree.ElementTree as ET
 
 MAX_PCAP = 1024 * 1024        # upload limit
@@ -288,6 +290,43 @@ def forwarding_state(xml_text):
     if "active" in t:
         return "enabled"
     return "unknown"
+
+
+# MSS of the demo session. The panel hosts (like every EC2 instance) use jumbo frames and would
+# announce an MSS near 9000; the firewall interfaces have MTU 1500 and do not clamp the MSS, so the
+# server's large answer segments were dropped (seen live: timeout with the default MSS, HTTP 200
+# with 1360). 1360 leaves room for IP/TCP options and any encapsulation.
+DEMO_MSS = 1360
+
+
+def send_payload(host, port, payload, mss=DEMO_MSS, connect_timeout=5, read_timeout=10):
+    """Send the client bytes over a fresh TCP session and classify what came back."""
+    t0 = time.time()
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        if mss:
+            try:  # Linux (the panel hosts) honours it before connect; macOS refuses it there
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_MAXSEG, mss)
+            except OSError:
+                pass
+        sock.settimeout(connect_timeout)
+        try:
+            sock.connect((host, port))
+        except OSError as exc:
+            return {"kind": "connect_failed", "error": type(exc).__name__}
+        sock.settimeout(read_timeout)
+        try:
+            sock.sendall(payload)
+            data = sock.recv(4096)
+        except (ConnectionResetError, BrokenPipeError):
+            return {"kind": "reset", "ms": int((time.time() - t0) * 1000)}
+        except socket.timeout:
+            return {"kind": "timeout"}
+        if not data:
+            return {"kind": "closed"}
+        return {"kind": "response", "first_line": data.split(b"\r\n", 1)[0][:120].decode("latin-1")}
+    finally:
+        sock.close()
 
 
 def classify_send(outcome):

@@ -1047,26 +1047,8 @@ def fvp_readiness():
 
 
 def fvp_send(host, port, payload):
-    """Send the capture's client bytes over a real TCP session; classify what came back."""
-    t0 = time.time()
-    try:
-        sock = socket.create_connection((host, port), timeout=5)
-    except OSError as exc:
-        return {"kind": "connect_failed", "error": type(exc).__name__}
-    try:
-        sock.settimeout(10)
-        try:
-            sock.sendall(payload)
-            data = sock.recv(4096)
-        except (ConnectionResetError, BrokenPipeError):
-            return {"kind": "reset", "ms": int((time.time() - t0) * 1000)}
-        except socket.timeout:
-            return {"kind": "timeout"}
-        if not data:
-            return {"kind": "closed"}
-        return {"kind": "response", "first_line": data.split(b"\r\n", 1)[0][:120].decode("latin-1")}
-    finally:
-        sock.close()
+    """Send the capture's client bytes over a real TCP session (fvp_core.send_payload)."""
+    return fv.send_payload(host, port, payload)
 
 
 def fvp_logs(ip, query):

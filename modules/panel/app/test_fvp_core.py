@@ -1,7 +1,9 @@
 """Unit tests for fvp_core (stdlib only): python3 -I -m unittest -v test_fvp_core (from app/)."""
 import os
+import socket
 import struct
 import sys
+import threading
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -169,6 +171,40 @@ class Firewall(unittest.TestCase):
         # the live answer of a 12.2.4 unit with Advanced Forwarding off
         self.assertEqual(f.forwarding_state('<response status="success"><result>  <member>Advanced Forwarding is not enabled</member></result></response>'), "disabled")
         self.assertIn("<list>active</list>", f.FORWARDING_CMD)
+
+
+
+class Send(unittest.TestCase):
+    """send_payload against real local sockets."""
+
+    def server(self, mode):
+        ls = socket.socket()
+        ls.bind(("127.0.0.1", 0))
+        ls.listen(1)
+
+        def run():
+            c, _ = ls.accept()
+            c.recv(65536)
+            if mode == "reset":
+                c.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+            elif mode == "ok":
+                c.sendall(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
+            c.close()
+            ls.close()
+        threading.Thread(target=run, daemon=True).start()
+        return ls.getsockname()[1]
+
+    def test_outcomes(self):
+        req = b"POST / HTTP/1.1\r\nHost: x\r\n\r\n"
+        self.assertEqual(f.send_payload("127.0.0.1", self.server("ok"), req),
+                         {"kind": "response", "first_line": "HTTP/1.1 404 Not Found"})
+        self.assertEqual(f.send_payload("127.0.0.1", self.server("reset"), req)["kind"], "reset")
+        self.assertEqual(f.send_payload("127.0.0.1", self.server("close"), req)["kind"], "closed")
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+        s.close()
+        self.assertEqual(f.send_payload("127.0.0.1", port, req)["kind"], "connect_failed")
 
 
 if __name__ == "__main__":
