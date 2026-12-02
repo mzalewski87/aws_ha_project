@@ -66,8 +66,11 @@ MODE="${1:?usage: $0 <admin|build|letsencrypt|cleanup|content|forwarding>}"
 
 GW_NAME="${GW_NAME:-gp-gateway-eu-central}"
 PORTAL_NAME="${PORTAL_NAME:-gp-portal}"
-GW_FQDN="${GW_FQDN:?GW_FQDN required (e.g. gw-a.<your zone>)}"
-CERT_CN="${CERT_CN:?CERT_CN required (portal FQDN, e.g. gp.<your zone>)}"
+GW_FQDN="${GW_FQDN:-}"; CERT_CN="${CERT_CN:-}"
+if [ "$MODE" = build ]; then  # only build uses them
+  : "${GW_FQDN:?GW_FQDN required (e.g. gw-a.<your zone>)}"
+  : "${CERT_CN:?CERT_CN required (portal FQDN, e.g. gp.<your zone>)}"
+fi
 FLOATING="${FLOATING:-10.10.10.100/32}"      # the /32 on the loopback (SCM $untrust_floating)
 IP_POOL="${IP_POOL:-10.10.200.0/24}"
 SPLIT_ROUTES="${SPLIT_ROUTES:-0.0.0.0/0}"
