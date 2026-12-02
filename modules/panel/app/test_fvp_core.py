@@ -200,6 +200,9 @@ class Readiness(unittest.TestCase):
         x = ("<response><result>Device Certificate information:\n\tCurrent device certificate status: Valid\n"
              "\tNot valid after: 2027/02/17 11:13:02 PST\n\tLast fetched status: failure</result></response>")
         self.assertEqual(f.devcert_status(x), "Valid")
+        paed = ("<response><result>PAE Discovery Service Cloud Status:\n  Device Certificate Status:\n"
+                "    Status: VALID\n  Network Configuration:\n    Proxy: Disabled</result></response>")
+        self.assertEqual(f.devcert_status(paed), "VALID")
         self.assertEqual(f.devcert_status("<response><result></result></response>"), "unknown")
 
     def test_forwarding_info(self):
@@ -215,6 +218,19 @@ class Readiness(unittest.TestCase):
         x = ("<response><result>PAE Job Status:\n Recent Jobs:\n Service: pae\n Operation: Discovery\n"
              " Status: Completed\n CURL Code: 0\n HTTP Code: 200\n SVC Status Code: Valid</result></response>")
         self.assertEqual(f.discovery_status(x), "Completed (HTTP 200)")
+
+    def test_api_xml_answers(self):
+        """The XML API answers paed commands with structured XML (live 12.2.4, 2026-12-02)."""
+        cs = ("<response status=\"success\"><result><cloud-status>\n  <device-certificate>\n    <status>VALID</status>\n"
+              "  </device-certificate>\n  <network-configuration><proxy><enabled>no</enabled></proxy></network-configuration>"
+              "</cloud-status></result></response>")
+        self.assertEqual(f.devcert_status(cs), "VALID")
+        empty = "<response status=\"success\"><result><job-status>\n  <recent-jobs>\n  </recent-jobs>\n</job-status>\n</result></response>"
+        self.assertEqual(f.discovery_status(empty), "never ran")
+        done = empty.replace("<recent-jobs>\n  </recent-jobs>", "<recent-jobs><job><service>pae</service><status>Completed</status>"
+                             "<curl-code>0</curl-code><http-code>200</http-code><svc-status-code>Valid</svc-status-code></job>"
+                             "<job><status>Failed</status></job></recent-jobs>")
+        self.assertEqual(f.discovery_status(done), "Completed (HTTP 200)")
 
     def test_legacy_client(self):
         on = ("<response><result>Security Client WifUpload(0)\n\tCurrent cloud server: \thawkeye.services-edge."

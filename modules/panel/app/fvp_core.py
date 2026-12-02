@@ -297,7 +297,8 @@ def forwarding_state(xml_text):
 # ---- readiness: what FVP needs, read from each unit (all read-only op commands) ------------
 # Minimums from PANW's FVP documentation; ATP Plus on VM-Series needs Flex (credits) licensing.
 MIN_SW, MIN_CONTENT = "12.2.4", "9157-10279"
-DEVCERT_CMD = "<show><device-certificate><status/></device-certificate></show>"
+# `show device-certificate status` needs a superuser; the PAE cloud status carries the same field.
+DEVCERT_CMD = "<show><paed><cloud-status/></paed></show>"
 DISCOVERY_CMD = "<show><paed><discovery-status/></paed></show>"
 SECCLIENT_CMD = "<show><ctd-agent><status><security-client/></status></ctd-agent></show>"
 PUSHED_CMD = "<show><config><pushed-shared-policy/></config></show>"
@@ -318,8 +319,20 @@ def license_summary(xml_text):
     return lic["atp_plus"], ", ".join(names) or "no threat licence"
 
 
+def _xml(xml_text):
+    try:
+        return ET.fromstring(xml_text)
+    except ET.ParseError:
+        return None
+
+
 def devcert_status(xml_text):
-    m = re.search(r"status:\s*(\w+)", _text(xml_text), re.I)
+    """The API answers `show paed cloud-status` as XML (<device-certificate><status>); the CLI as text."""
+    root = _xml(xml_text)
+    v = root.findtext(".//device-certificate/status") if root is not None else None
+    if v:
+        return v.strip()
+    m = re.search(r"certificate status:\s*(?:status:\s*)?(\w+)", _text(xml_text), re.I)
     return m.group(1) if m else "unknown"
 
 
@@ -329,13 +342,24 @@ def forwarding_info(xml_text):
 
 
 def discovery_status(xml_text):
-    """Last PAE discovery job: 'Completed (HTTP 200)', or 'never ran'."""
+    """Most recent PAE discovery job: 'Completed (HTTP 200)', or 'never ran'. The API answers with
+    <job-status><recent-jobs> (empty until discovery runs; job field names are matched loosely);
+    the CLI with text."""
+    root = _xml(xml_text)
+    jobs = root.find(".//recent-jobs") if root is not None else None
+    if jobs is not None:
+        if len(jobs) == 0:
+            return "never ran"
+        vals = {e.tag.lower(): (e.text or "").strip() for e in jobs[0].iter() if (e.text or "").strip()}
+        st = vals.get("status") or next((v for k, v in vals.items() if k.endswith("status") and "svc" not in k), "")
+        code = next((v for k, v in vals.items() if "http" in k), "")
+        return (st or "unknown") + (f" (HTTP {code})" if code else "")
     t = _text(xml_text)
     st = re.findall(r"^\s*Status:[ \t]*(\S+)", t, re.M)
     if not st:
         return "never ran"
     code = re.findall(r"HTTP Code:\s*(\d+)", t)
-    return st[-1] + (f" (HTTP {code[-1]})" if code else "")
+    return st[0] + (f" (HTTP {code[0]})" if code else "")
 
 
 def legacy_client(xml_text):
