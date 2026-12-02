@@ -35,9 +35,10 @@
 > - GP session behaviour *during* a failover (only the state after it was checked).
 > - SSL decryption beyond the optional SaaS tenant-control scope ([run D](#optional-run-d--saas-tenant-control-ssl-forward-proxy--header-insertion)).
 > - The root CA's CRL in AD (see [PKI](#pki-notes)).
-> - Frontier Virtual Patching end to end: the optional module and the panel's demo trigger are
->   in place, but the lab units lack the ATP Plus licence and Advanced Forwarding (checked
->   2026-12-02); see [Frontier Virtual Patching](#frontier-virtual-patching).
+> - Frontier Virtual Patching end to end: the optional module, the panel's demo trigger, the ATP
+>   Plus licence and Advanced Forwarding are in place on all four units (2026-12-02); the FVP
+>   checkbox in the Vulnerability Protection profile is still missing; see
+>   [Frontier Virtual Patching](#frontier-virtual-patching).
 >
 > Path A (Panorama, [DEPLOYMENT.md](DEPLOYMENT.md)) is unchanged.
 
@@ -807,10 +808,10 @@ FVP. Firewalls without ATP Plus do not see the tab at all.
 |---|---|---|
 | PAN-OS 12.2.4+ | OK | `show system info` |
 | Content 9157-10279 or later | OK (9174-10361) | `show system info` (app-version) |
-| **ATP Plus licence** (VM-Series: **VM Flex / Software NGFW credits only**; fixed VM licences cannot carry it) | **missing on all 4**: a fresh `request license fetch` returns *Adv Threat Prevention* + *Threat Prevention*, issued 2026-11-19 | `request license info` must list *Advanced Threat Prevention Plus* (description *ATPPlus*) |
+| **ATP Plus licence** (VM-Series: **VM Flex / Software NGFW credits only**; fixed VM licences cannot carry it) | OK on all 4 after the Flex deployment profile got ATP Plus and `request license fetch` (issued 2026-12-02; the old *Adv Threat Prevention* entry is still listed) | `request license info` must list *Advanced Threat Prevention Plus* (description *ATPPlus*) |
 | Device certificate | OK (valid) | `show device-certificate status` |
-| SCM release with the FVP tab | tenant-dependent | the tab appears in a Vulnerability Protection profile |
-| **Advanced Forwarding** | **off**: SCM pushes only the Content Cloud service URL (`hawkeye`), no PAE settings; discovery never ran; the legacy WifUpload client is *connected* | `debug dataplane pae show connections list active` (VM-Series: 4–8 *ACTIVE*), `show paed discovery-status` (*Completed*, HTTP 200), `show paed fqdns`, `show ctd-agent status security-client` (WifUpload *Disabled due to Advanced Forwarding Mode*) |
+| FVP tab in SCM's Vulnerability Protection profile | not visible in the lab tenant yet | the tab appears in a Vulnerability Protection profile |
+| **Advanced Forwarding** | OK on all 4 since 2026-12-02, after clearing a local override (see below): discovery *Completed* (HTTP 200), WifUpload disabled; active units 4 *ACTIVE* connections, passive units 0 | `debug dataplane pae show connections list active` (VM-Series: 4–8 *ACTIVE*), `show paed discovery-status` (*Completed*, HTTP 200), `show paed fqdns`, `show ctd-agent status security-client` (WifUpload *Disabled due to Advanced Forwarding Mode*) |
 | Rule for Advanced Forwarding over the management interface | in code (`fvp_enabled`): `pae-advanced-forwarding` | `show running security-policy` |
 | Outbound 443 to `cds.fvp.tpcloud.paloaltonetworks.com`, `storage.googleapis.com` | management egress is open | after enabling, check the threat log and `show paed fqdns` |
 | VP profile with FVP ticked, in the group on the rules | `best-practice-1` in `lab-threat-prevention`, no FVP block yet | `show config pushed-shared-policy` |
@@ -818,21 +819,34 @@ FVP. Firewalls without ATP Plus do not see the tab at all.
 
 The admin panel's FVP page reads every row above from each unit and shows how it is deployed.
 
-**ATP Plus.** In the Customer Support Portal edit the VM-Series Flex deployment profile, select
-*Advanced Threat Prevention Plus* and clear *Advanced Threat Prevention* (only one can be
-selected), then `request license fetch` on every unit. If the fetch still returns *Adv Threat
-Prevention Sub* with the old issue date (the case on 2026-12-01 and again on 2026-12-02, all four
-units), the licensing server does not associate ATP Plus with those serials: check that the
-units' serials (SCM device list) belong to the profile you edited — its auth code is the one in
-the bootstrap (`secrets.env`) — and that the profile change was saved, then fetch again.
+**ATP Plus.** In the Customer Support Portal edit the VM-Series Flex deployment profile and add
+*Advanced Threat Prevention Plus*, then `request license fetch` on every unit. The profile must be
+the one whose auth code is in the bootstrap (`secrets.env`): until it carried ATP Plus, every fetch
+returned only *Adv Threat Prevention Sub* with the old issue date (seen 2026-12-01 and 2026-12-02).
 
 **Advanced Forwarding.** PANW: enabled by default on new platforms with 12.2.2+, disabled on units
 upgraded from older releases, and "explicitly set it in your management configuration". In SCM
 it sits in *Configuration → NGFW and Prisma Access → Network & Device → Device Setup → Content-ID
-→ Content Cloud Settings → Enable Advanced Forwarding*. In the lab SCM currently pushes only the
-service URL there; check the dialog again once ATP Plus is on the units, and tick it and push if
-Advanced Forwarding is still off. The service account gets HTTP 403 on that part of the API and the `scm` provider (1.0.13,
-1.0.14 beta) has no field for it. By default the PAE connections leave through the **management
+→ Content Cloud Settings → Enable Advanced Forwarding*, set in the folder (the lab's
+`AWS-HA-Transit` card is *Customized*, so a change in *All Firewalls* would not reach the units).
+The lab tenant's dialog shows only the service URL, the service account gets HTTP 403 on that part
+of the API, and the `scm` provider (1.0.13, 1.0.14 beta) has no field for it.
+
+That alone would not have been enough: all four units carried a **local**
+`deviceconfig setting conn-pool-settings conn-pool pae enable no`, and
+`debug dataplane pae show connections list active` answered *Advanced Forwarding is not enabled*.
+This is PANW known issue **PAN-331498** (PAN-OS 12.2.2 release notes): the firewall writes that
+override itself at initialisation, and local configuration beats anything pushed. It is not listed
+as fixed in the 12.2.3 or 12.2.4 notes, and it was there on 12.2.4. PANW's workaround, on each unit:
+`scripts/scm-gp-local.sh forwarding` with `FW_IP=<unit>` (after `admin`), or in the CLI
+`set deviceconfig setting conn-pool-settings conn-pool pae enable yes` + `commit` (the release
+note's text drops `conn-pool-settings`; the path above is the one on the units). The local commit
+warns that the peer is not synchronised; answer `y` and do **not** run `sync-to-remote`, which
+would overwrite the peer's local GP configuration. PANW warns of a short break in the cloud
+connection when switching. Afterwards: discovery *Completed* (HTTP 200), `show paed fqdns` lists
+the regional `pae` and `chs` FQDNs, WifUpload is *Disabled due to Advanced Forwarding Mode*, and
+the active units show 4 *ACTIVE* connections. The passive units show 0; no PANW document says
+whether that is expected (check again after a failover). By default the PAE connections leave through the **management
 interface** from the reserved range `127.140.0.0/16`, which the rulebase evaluates, hence rule
 `pae-advanced-forwarding` (apps `paloalto-pae-discovery-service`, `paloalto-pae-service`,
 `paloalto-chs-service`, present in content 9174). A data-plane service route would be faster but

@@ -1030,9 +1030,8 @@ FVP_REQS = [
     ("Device certificate", "Valid", "registration PIN at bootstrap",
      lambda u: (u["devcert"], u["devcert"].lower() == "valid" if u["devcert"] != "unknown" else None)),
     ("Advanced Forwarding", "enabled, active data-plane connections",
-     "SCM: Device Setup > Content-ID > Content Cloud Settings > Enable Advanced Forwarding",
-     lambda u: (u["af"] + (f", {u['af_conns']} active" if u["af"] == "enabled" else ""),
-                None if u["af"] == "unknown" else u["af"] == "enabled" and u["af_conns"] > 0)),
+     "per unit: scm-gp-local.sh forwarding (clears the local override, PANW known issue PAN-331498)",
+     lambda u: _af(u)),
     ("PAE discovery", "Completed (HTTP 200)", "follows Advanced Forwarding; rule pae-advanced-forwarding",
      lambda u: (u["disc"], None if u["disc"] == "unknown" else u["disc"].startswith("Completed (HTTP 200"))),
     ("Legacy cloud client (WifUpload)", "disabled (Advanced Forwarding mode)", "follows Advanced Forwarding",
@@ -1044,9 +1043,22 @@ FVP_REQS = [
     ("Vulnerability Protection profile", "a clone of best-practice", "code: threat_vulnerability_profile",
      lambda u: _pol(u, lambda p: (p["profile"] or "-", bool(p["profile"]) and p["profile"] != "best-practice"))),
     ("FVP in that profile", "enabled (reset-both recommended)",
-     "SCM UI: profile > Frontier Virtual Patching tab (needs ATP Plus and the SCM release)",
+     "SCM UI: profile > Frontier Virtual Patching tab (the tab needs ATP Plus on the units)",
      lambda u: _pol(u, lambda p: (p["fvp"] or "-", p["fvp"] == "enabled"))),
 ]
+
+
+def _af(u):
+    """Enabled with ACTIVE connections is green. A passive unit showed 0 live; no PANW source says
+    whether that is expected, so it is shown as a note: neither green nor counted as missing."""
+    if u["af"] != "enabled":
+        return u["af"], None if u["af"] == "unknown" else False
+    text = f"enabled, {u['af_conns']} active"
+    if u["af_conns"] > 0:
+        return text, True
+    if (u.get("state") or "").startswith("passive"):
+        return text + " (passive unit)", "note"
+    return text, False
 
 
 def _pol(u, fn):
@@ -1099,9 +1111,10 @@ def fvp_readiness():
         cells = []
         for r in units:
             text, ok = ("-", None) if r.get("error") else judge(r)
-            cells.append({"text": text, "cls": "ok" if ok else ("" if ok is None else "err")})
+            cls = "muted" if ok == "note" else "ok" if ok else ("" if ok is None else "err")
+            cells.append({"text": text, "cls": cls})
         reqs.append({"label": label, "need": need, "how": how, "cells": cells})
-    missing = sum(c["cls"] != "ok" for q in reqs for c in q["cells"])
+    missing = sum(c["cls"] not in ("ok", "muted") for q in reqs for c in q["cells"])
     data = {"units": units, "reqs": reqs, "missing": missing, "ready": missing == 0 and bool(units)}
     _fvp_ready.update(ts=time.time(), data=data)
     return data

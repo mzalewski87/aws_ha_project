@@ -418,10 +418,10 @@ const ARCHITECTURE_DATA_EN = {
         "alert": "Outbound allow + log — a hit is visible by rule name in the traffic log",
         "block": "Outbound deny + inbound deny for listed sources",
         "Verified": "panw-aipd-c2-infra-ip-list expands to ~5500 addresses; test security-policy-match hits ipdef-outbound-alert / -block",
-        "Frontier Virtual Patching": "Checkbox in a Vulnerability Protection profile (best-practice clone in Global); profile group lab-threat-prevention on every allow rule; needs ATP Plus (VM Flex), PAN-OS 12.2.4+, content 9157-10279+, Advanced Forwarding, the SCM release with the FVP tab",
+        "Frontier Virtual Patching": "Checkbox in a Vulnerability Protection profile (best-practice clone in Global); profile group lab-threat-prevention on every allow rule; needs ATP Plus (VM Flex), PAN-OS 12.2.4+, content 9157-10279+, Advanced Forwarding and the FVP tab in the profile (SCM)",
         "FVP module (fvp_enabled)": "Guard on the profile, rule pae-advanced-forwarding (127.140.0.0/16, paloalto-pae-* apps), rule panel-fvp-demo",
         "FVP demo": "Optional (+ panel_fvp_demo): panel page listing every requirement, what each unit reports and how it is deployed; demo capture upload, replay over a real session to Spoke 1, threat-log readback",
-        "FVP lab state (2026-12-02)": "Licence on all 4 units: Adv Threat Prevention (no ATP Plus) after a fresh fetch; Advanced Forwarding off; best-practice-1 without an FVP block",
+        "FVP lab state (2026-12-02)": "ATP Plus on all 4 units (after the Flex profile change and a fetch); Advanced Forwarding on after clearing a local override (PAN-331498), active units: 4 ACTIVE connections; best-practice-1 still without an FVP block",
         "SaaS tenant control": "Optional: decrypt a SaaS URL category for chosen GP users, insert tenant headers (Google verified); ALPN stripped (no insertion over HTTP/2), QUIC blocked",
         "Side effect": "Each content download is followed by a ~2 min HA-Sync job; config writes then report \"A commit is pending\""
       }
@@ -657,7 +657,8 @@ const ARCHITECTURE_DATA_EN = {
         "Discovery": "pae-discovery.hawkeye.services-edge.paloaltonetworks.com assigns the regional advanced service address",
         "Default": "On for new platforms with 12.2.2+; off on units upgraded from older releases; set it explicitly in the management config",
         "Rule": "Over the management interface the connections come from 127.140.0.0/16 and are evaluated by the rulebase: fvp_enabled adds pae-advanced-forwarding (apps paloalto-pae-discovery-service, paloalto-pae-service, paloalto-chs-service) above deny-all",
-        "Where it is set (SCM)": "Device Setup ➔ Content-ID ➔ Content Cloud Settings ➔ Enable Advanced Forwarding; check it once ATP Plus is on the units",
+        "Where it is set (SCM)": "Device Setup ➔ Content-ID ➔ Content Cloud Settings ➔ Enable Advanced Forwarding, in the folder (AWS-HA-Transit has this card Customized)",
+        "Local override (PAN-331498)": "The units write a local conn-pool pae enable no that beats any push; on each unit scm-gp-local.sh forwarding (set deviceconfig setting conn-pool-settings conn-pool pae enable yes + commit)",
         "Verify (CLI)": "show paed discovery-status · show paed fqdns · debug dataplane pae show connections list active · show ctd-agent status security-client (WifUpload 'Disabled due to Advanced Forwarding Mode')",
         "Lab state 2026-12-02": "Not enabled; SCM pushes only the Content Cloud service URL; discovery never ran; WifUpload connected (legacy transport)"
       }
@@ -1052,7 +1053,7 @@ const ARCHITECTURE_DATA_EN = {
         },
         {
           title: "3. Firewall Prerequisites",
-          text: "ATP Plus licence on each unit (VM-Series: VM Flex credits), PAN-OS 12.2.4+, content 9157-10279+, Advanced Forwarding active, the SCM release with the FVP tab, FVP ticked in the Vulnerability Protection profile, push. The admin panel shows each item per unit.",
+          text: "ATP Plus licence on each unit (VM-Series: VM Flex credits), PAN-OS 12.2.4+, content 9157-10279+, Advanced Forwarding active (on each unit, locally), FVP ticked in the Vulnerability Protection profile, push. The admin panel shows each item per unit.",
           nodes: ["scm", "fw-pair-a", "threat-prevention"]
         },
         {

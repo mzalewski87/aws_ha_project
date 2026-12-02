@@ -156,8 +156,10 @@ the API or the `scm` provider) and carried by `lab-threat-prevention`; `fvp_enab
 against the predefined profile and adds the rule for the demo session plus
 `pae-advanced-forwarding` (Advanced Forwarding over the management interface comes from
 127.140.0.0/16 and is evaluated by the rulebase, so `deny-all` would drop it). Licence (ATP Plus;
-on VM-Series only with VM Flex credits), Advanced Forwarding and the SCM release are
-prerequisites outside Terraform; the panel's FVP page reads every requirement live from each unit
+on VM-Series only with VM Flex credits), Advanced Forwarding and the FVP checkbox are
+prerequisites outside Terraform. Advanced Forwarding needs a per-unit local fix
+(`scm-gp-local.sh forwarding`): the units write a local `pae enable no` override that beats any
+pushed setting (PANW known issue PAN-331498); the panel's FVP page reads every requirement live from each unit
 and says how it is deployed, instead of the docs asserting a state.
 - **Trigger: a real session, not tcpreplay.** PANW's demo replays a capture through a virtual
   wire; this design is layer 3 behind a TGW. The panel extracts the client bytes from an

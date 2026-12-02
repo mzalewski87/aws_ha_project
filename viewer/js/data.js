@@ -364,9 +364,9 @@ const ARCHITECTURE_DATA = {
         "Advanced IP Defense": "ip_defense_mode = off | alert | block",
         "Listy": "panw-aipd-*, panw-torexit-ip-list, panw-bulletproof-ip-list, panw-highrisk-ip-list",
         "alert / block": "allow + log / deny wychodzący + przychodzący",
-        "Frontier Virtual Patching": "Checkbox w profilu Vulnerability Protection (klon best-practice w Global); grupa lab-threat-prevention na każdej regule allow; wymaga ATP Plus (VM Flex), PAN-OS 12.2.4+, contentu 9157-10279+, Advanced Forwarding i wydania SCM z zakładką FVP",
+        "Frontier Virtual Patching": "Checkbox w profilu Vulnerability Protection (klon best-practice w Global); grupa lab-threat-prevention na każdej regule allow; wymaga ATP Plus (VM Flex), PAN-OS 12.2.4+, contentu 9157-10279+, Advanced Forwarding i zakładki FVP w profilu (SCM)",
         "Moduł FVP (fvp_enabled)": "Strażnik profilu, reguła pae-advanced-forwarding (127.140.0.0/16, aplikacje paloalto-pae-*), reguła panel-fvp-demo",
-        "Stan FVP w labie (2026-12-02)": "Licencja na 4 jednostkach: Adv Threat Prevention (bez ATP Plus) po świeżym fetch; Advanced Forwarding wyłączone; best-practice-1 bez bloku FVP",
+        "Stan FVP w labie (2026-12-02)": "ATP Plus na 4 jednostkach (po zmianie profilu Flex i fetch); Advanced Forwarding włączone po usunięciu lokalnego override (PAN-331498), jednostki aktywne: 4 połączenia ACTIVE; best-practice-1 jeszcze bez bloku FVP",
         "Kontrola tenantów SaaS": "Opcjonalnie: deszyfracja kategorii SaaS dla wybranych użytkowników GP, nagłówki tenantów (Google zweryfikowany); ALPN usuwany (brak wstawiania w HTTP/2), QUIC zablokowany",
         "Demo FVP": "Opcjonalnie (+ panel_fvp_demo): strona panelu z listą wymagań, tym, co raportuje każda jednostka, i sposobem wdrożenia; wgranie PCAP, odtworzenie prawdziwą sesją do Spoke 1, odczyt logu zagrożeń",
         "Testy": "Prawdziwe sygnatury pre-disclosure nie są dostępne; demo FVP wyzwala panel (opcjonalny moduł)"
@@ -428,7 +428,8 @@ const ARCHITECTURE_DATA = {
         "Discovery": "pae-discovery.hawkeye.services-edge.paloaltonetworks.com przydziela regionalny adres usługi",
         "Domyślnie": "Włączone na nowych platformach z 12.2.2+; wyłączone na jednostkach zaktualizowanych ze starszych wersji; zalecane jawne ustawienie w konfiguracji zarządzania",
         "Reguła": "Przez interfejs mgmt połączenia mają źródło 127.140.0.0/16 i przechodzą przez politykę: fvp_enabled dodaje pae-advanced-forwarding (aplikacje paloalto-pae-discovery-service, paloalto-pae-service, paloalto-chs-service) nad deny-all",
-        "Gdzie (SCM)": "Device Setup ➔ Content-ID ➔ Content Cloud Settings ➔ Enable Advanced Forwarding; sprawdzić po pojawieniu się ATP Plus na jednostkach",
+        "Gdzie (SCM)": "Device Setup ➔ Content-ID ➔ Content Cloud Settings ➔ Enable Advanced Forwarding, w folderze (AWS-HA-Transit ma tę kartę jako Customized)",
+        "Lokalny override (PAN-331498)": "Jednostki same zapisują lokalnie conn-pool pae enable no, który wygrywa z pushem; na każdej jednostce scm-gp-local.sh forwarding (set deviceconfig setting conn-pool-settings conn-pool pae enable yes + commit)",
         "Weryfikacja (CLI)": "show paed discovery-status · show paed fqdns · debug dataplane pae show connections list active · show ctd-agent status security-client (WifUpload 'Disabled due to Advanced Forwarding Mode')",
         "Stan labu 2026-12-02": "Wyłączone; SCM wypycha tylko adres usługi Content Cloud; discovery nigdy nie ruszyło; WifUpload połączony (stary transport)"
       }
@@ -843,7 +844,7 @@ const ARCHITECTURE_DATA = {
           text: "Zautomatyzowany pipeline buduje exploity proof-of-concept, pisze zabezpieczenia przyczyny źródłowej (nie jednego exploita) i waliduje je pod kątem technik unikania.",
           nodes: ["fvp-research", "fvp-cloud"] },
         { title: "3. Wymagania na firewallu",
-          text: "Licencja ATP Plus na każdej jednostce (VM-Series: kredyty VM Flex), PAN-OS 12.2.4+, content 9157-10279+, aktywne Advanced Forwarding, wydanie SCM z zakładką FVP, FVP zaznaczone w profilu Vulnerability Protection, push. Panel pokazuje każdy punkt dla każdej jednostki.",
+          text: "Licencja ATP Plus na każdej jednostce (VM-Series: kredyty VM Flex), PAN-OS 12.2.4+, content 9157-10279+, aktywne Advanced Forwarding (na każdej jednostce, lokalnie), FVP zaznaczone w profilu Vulnerability Protection, push. Panel pokazuje każdy punkt dla każdej jednostki.",
           nodes: ["scm", "fw-pair-a", "threat-prevention"] },
         { title: "4. Dostarczenie pre-filtra",
           text: "Po pushu firewall pobiera pre-filtr (storage.googleapis.com). Nowe sygnatury aktualizują go w ciągu godzin: bez wydania contentu i bez commita.",

@@ -304,9 +304,9 @@ resource "scm_nat_rule" "inbound_app_dnat" {
 # solution guide, clone best-practice in the Global scope (e.g. best-practice-FVP), tick FVP, set
 # the zero-day actions, then point var.threat_vulnerability_profile at it. The checkbox is not in
 # the public SCM API or the scm provider, so that profile is made in the SCM UI. FVP also needs
-# Advanced Forwarding enabled on every firewall (Device Setup > Content-ID > Cloud Content
-# Settings); firewalls upgraded to 12.2.x keep it disabled. Check on a unit with
-# `debug dataplane pae show connections list active`.
+# Advanced Forwarding enabled on every firewall. The units carry a local override that disables
+# it (PANW known issue PAN-331498) and beats any pushed setting, so it is cleared per unit with
+# scripts/scm-gp-local.sh forwarding. Check with `debug dataplane pae show connections list active`.
 resource "scm_profile_group" "threat" {
   count  = var.threat_prevention ? 1 : 0
   name   = "lab-threat-prevention"

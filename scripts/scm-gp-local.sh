@@ -24,6 +24,12 @@
 #               first). A fresh firewall has NO threat content, and the predefined IP lists that
 #               Advanced IP Defense rules use (panw-aipd-*) come with it: until it is installed an
 #               SCM push with ip_defense_mode != off fails validation (seen live, Region B).
+#   forwarding  enable Advanced Forwarding (needs `admin` first; per unit, FW_IP required).
+#               The units carry a LOCAL `deviceconfig setting conn-pool-settings conn-pool pae
+#               enable no` that overrides anything SCM pushes (PANW known issue PAN-331498,
+#               PAN-OS 12.2.2 release notes: the firewall writes it itself at initialisation).
+#               Seen live on all four 12.2.4 units, 2026-12-02. Setting it to yes is PANW's
+#               workaround; verify with `debug dataplane pae show connections list active`.
 #
 # Target: FW_IP if set (run once per unit: FW_IP=<unit 1>, then FW_IP=<unit 2>), else the
 # ACTIVE unit of the pair given by MGMT_IPS (or of the whole tenant if MGMT_IPS is empty —
@@ -48,14 +54,14 @@
 #             with priority 1). Multi-region: GATEWAYS="gw-a.<zone>:1 gw-b.<zone>:2" on the
 #             portal units of BOTH regions; clients then pick the best-available gateway.
 #
-# Usage: scm-gp-local.sh <admin|build|letsencrypt|cleanup|content>
+# Usage: scm-gp-local.sh <admin|build|letsencrypt|cleanup|content|forwarding>
 ###############################################################################
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scm-lib.sh
 source "$HERE/scm-lib.sh"
 
-MODE="${1:?usage: $0 <admin|build|letsencrypt|cleanup|content>}"
+MODE="${1:?usage: $0 <admin|build|letsencrypt|cleanup|content|forwarding>}"
 : "${JUMP_INSTANCE_ID:?JUMP_INSTANCE_ID required}"
 
 GW_NAME="${GW_NAME:-gp-gateway-eu-central}"
@@ -341,6 +347,21 @@ content)
   curl -sk -m 120 "$BASE" --data-urlencode type=op --data-urlencode "cmd=<request><anti-virus><upgrade><check/></upgrade></anti-virus></request>" --data-urlencode "key=$KEY" >/dev/null || true
   job_wait "<request><anti-virus><upgrade><download><latest/></download></upgrade></anti-virus></request>" "Antivirus download"
   job_wait "<request><anti-virus><upgrade><install><version>latest</version></install></upgrade></anti-virus></request>" "Antivirus install" ;;
+
+forwarding)
+  [ -n "${FW_IP_GIVEN:-}" ] || scm_die "forwarding needs FW_IP=<unit mgmt IP>; run it once per unit"
+  api_login
+  PAE="/config/devices/entry[@name='localhost.localdomain']/deviceconfig/setting/conn-pool-settings/conn-pool/pae"
+  r="$(curl -sk -m 60 "$BASE" --data-urlencode type=config --data-urlencode action=get \
+       --data-urlencode "xpath=$PAE/enable" --data-urlencode "key=$KEY" || true)"
+  if grep -q '<enable>yes</enable>' <<<"$r"; then
+    scm_log "OK    Advanced Forwarding already enabled locally on $FW_IP: nothing to commit"
+  else
+    r="$(curl -sk -m 60 "$BASE" --data-urlencode type=config --data-urlencode action=set \
+         --data-urlencode "xpath=$PAE" --data-urlencode "element=<enable>yes</enable>" --data-urlencode "key=$KEY")"
+    ok "$r" || scm_die "set conn-pool pae enable yes: $r"
+    commit_wait
+  fi ;;
 
 *) scm_die "unknown mode '$MODE'" ;;
 esac
