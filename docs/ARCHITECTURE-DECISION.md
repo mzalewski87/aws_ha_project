@@ -153,9 +153,12 @@ control, without decrypting anything else.
 ### D14 — Frontier Virtual Patching as an optional module with an in-panel demo (path B)
 FVP is enabled by a Vulnerability Protection profile made in the SCM UI (the checkbox is not in
 the API or the `scm` provider) and carried by `lab-threat-prevention`; `fvp_enabled` guards
-against the predefined profile and adds the rule for the demo session. Licence (ATP Plus),
-Advanced Forwarding and the SCM release are prerequisites outside Terraform and are shown, per
-unit, on the panel's FVP page.
+against the predefined profile and adds the rule for the demo session plus
+`pae-advanced-forwarding` (Advanced Forwarding over the management interface comes from
+127.140.0.0/16 and is evaluated by the rulebase, so `deny-all` would drop it). Licence (ATP Plus;
+on VM-Series only with VM Flex credits), Advanced Forwarding and the SCM release are
+prerequisites outside Terraform; the panel's FVP page reads every requirement live from each unit
+and says how it is deployed, instead of the docs asserting a state.
 - **Trigger: a real session, not tcpreplay.** PANW's demo replays a capture through a virtual
   wire; this design is layer 3 behind a TGW. The panel extracts the client bytes from an
   operator-uploaded capture and sends them over a fresh TCP connection to the Spoke 1 server

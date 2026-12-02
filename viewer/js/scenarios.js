@@ -6,6 +6,7 @@
  *   mgmtPath: "A" | "B"   switch the diagram to that management path first
  *   focus / zoom          camera target when the scenario starts
  *   expandSecurity / expandRegionB   open those containers first
+ *   collapseSecurity      close the security VPC (the path-B FVP tier is drawn only then)
  * and each step can carry:
  *   badges: { nodeId: ["TEXT", "#color"] }   badge overrides for that phase
  * Scenarios without a dedicated branch below get a generic treatment:
@@ -42,6 +43,9 @@ class FailureSimulator {
       let dirty = false;
       if (scen.expandSecurity && !this.diagram.securityVpcExpanded) {
         this.diagram.securityVpcExpanded = true; dirty = true;
+      }
+      if (scen.collapseSecurity && this.diagram.securityVpcExpanded) {
+        this.diagram.securityVpcExpanded = false; dirty = true;
       }
       if (scen.expandRegionB && this.diagram.regionBCollapsed) {
         this.diagram.regionBCollapsed = false; dirty = true;

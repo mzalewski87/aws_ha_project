@@ -11,6 +11,7 @@
 const I18N_DIAGRAM = {
   pl: {
     edge_tier: "WARSTWA BRZEGOWA I WEJŚCIOWA (GLOBAL EDGE INGRESS)",
+    fvp_tier: "CHMURA PALO ALTO NETWORKS · ATP PLUS / FRONTIER VIRTUAL PATCHING (ŚCIEŻKA B, OPCJONALNIE)",
     mgmt_toggle_label: "ŚCIEŻKA ZARZĄDZANIA (D11)",
     mgmt_opt_a: "A · Panorama EC2",
     mgmt_opt_b: "B · SCM (SaaS)",
@@ -65,6 +66,7 @@ const I18N_DIAGRAM = {
   },
   en: {
     edge_tier: "GLOBAL EDGE & INGRESS TIER",
+    fvp_tier: "PALO ALTO NETWORKS CLOUD · ATP PLUS / FRONTIER VIRTUAL PATCHING (PATH B, OPTIONAL)",
     mgmt_toggle_label: "MANAGEMENT PATH (D11)",
     mgmt_opt_a: "A · Panorama EC2",
     mgmt_opt_b: "B · SCM (SaaS)",
@@ -264,6 +266,33 @@ class ArchitectureDiagram {
 
     // 4. Render Interconnects and Flow Traces
     this.renderInterconnects();
+    this.renderFvpTier();
+  }
+
+  // Path B only, below the regions (free while the security VPC is collapsed): who attacks,
+  // where FVP signatures come from, how sessions reach the FVP cloud, where they end up.
+  renderFvpTier() {
+    if (!this.isPathB() || this.securityVpcExpanded) return;
+    const isEn = this.lang === "en";
+    const y = 872;
+    let html = `<g transform="translate(60, 856)"><text fill="#64748B" font-size="11" font-weight="700" letter-spacing="0.08em">${this.t("fvp_tier")}</text></g>`;
+    const nodes = [
+      { id: "attacker", x: 70, w: 230, title: isEn ? "Attacker" : "Atakujący",
+        sub: isEn ? "exploit · undisclosed CVE" : "exploit · nieujawniony CVE", icon: "user-client",
+        badge: "Internet", badgeClass: "passive-bg" },
+      { id: "fvp-research", x: 320, w: 300, title: isEn ? "FVP Research Pipeline" : "Pipeline badawczy FVP",
+        sub: "NOVA · CDP · clearinghouses", icon: "panw-threat", badge: "Frontier AI", badgeClass: "path-b-bg" },
+      { id: "fvp-cloud", x: 640, w: 320, title: isEn ? "FVP Cloud (vaulted signatures)" : "Chmura FVP (sygnatury vaulted)",
+        sub: "cds.fvp.tpcloud · pre-filter · verdict", icon: "panw-threat", badge: "ATP Plus", badgeClass: "path-b-bg" },
+      { id: "pae", x: 980, w: 320, title: "Advanced Forwarding (PAE)",
+        sub: isEn ? "TLS from the data plane · 127.140/16" : "TLS z data plane · 127.140/16", icon: "panw-logo",
+        badge: "12.2.2+", badgeClass: "active-bg" },
+      { id: "content-update", x: 1320, w: 330, title: isEn ? "Content Update (after disclosure)" : "Content update (po ujawnieniu)",
+        sub: isEn ? "CVE assigned · same Threat ID" : "nadany CVE · ten sam Threat ID", icon: "panw-logo",
+        badge: isEn ? "Apps+Threats" : "Apps+Threats", badgeClass: "passive-bg" }
+    ];
+    nodes.forEach(n => { html += this.createNodeHtml({ ...n, y, h: 68 }); });
+    this.svg.querySelector("#nodes-layer").insertAdjacentHTML("beforeend", html);
   }
 
   renderGlobalPlane() {

@@ -14,6 +14,11 @@
 #   * rule panel-fvp-demo: the admin panel's FVP demo session (root panel_fvp_demo) from the
 #     panel subnets to the Spoke 1 server, inspected with lab-threat-prevention. Without it the
 #     session would hit deny-all (trust -> trust is not allowed by default).
+#   * rule pae-advanced-forwarding: FVP sends sessions to the cloud over Advanced Forwarding
+#     (PAE). Over the management interface (the default, no service route) those connections
+#     come from the reserved range 127.140.0.0/16, belong to no zone and ARE evaluated by the
+#     rulebase (PANW "Configure Advanced Forwarding Settings"), so deny-all would drop them.
+#     The three App-IDs are in content 9174 (checked on a unit 2026-12-02).
 ###############################################################################
 
 variable "fvp_enabled" {
@@ -56,4 +61,22 @@ resource "scm_security_rule" "fvp_demo" {
   action          = "allow"
   log_end         = true
   profile_setting = local.threat_profile
+}
+
+resource "scm_security_rule" "pae_advanced_forwarding" {
+  count      = var.fvp_enabled ? 1 : 0
+  depends_on = [scm_security_rule.gp_users_to_internal, terraform_data.fvp_guard]
+
+  name        = "pae-advanced-forwarding"
+  description = "Advanced Forwarding (PAE) from the management plane to the PANW cloud: FVP, inline cloud analysis"
+  folder      = local.folder
+  position    = "pre"
+  from        = ["any"]
+  to          = ["any"]
+  source      = ["127.140.0.0/16"]
+  destination = ["any"]
+  application = ["paloalto-pae-discovery-service", "paloalto-pae-service", "paloalto-chs-service"]
+  service     = ["application-default"]
+  action      = "allow"
+  log_end     = true
 }

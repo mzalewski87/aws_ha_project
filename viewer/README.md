@@ -158,6 +158,22 @@ the related entry via `componentAliases` instead of doing nothing.
   "REGION A DOWN" veil); HA failover shows both floating IPs and the routes
   moving; new *SCM unreachable (path B)* and *WAF geo block / NLB bypass*.
 
+### Frontier Virtual Patching tier (path B, December 2026)
+
+- A row below the regions, drawn in path B while the security VPC is collapsed:
+  attacker, FVP research pipeline (NOVA, CDP, clearinghouses), FVP cloud
+  (vaulted signatures, pre-filter, verdicts), Advanced Forwarding (PAE) and the
+  post-disclosure content update; each has a drawer entry (EN + PL).
+- Flows 10–12: a zero-day exploit stopped by FVP (pre-filter ➔ hold ➔ PAE ➔
+  cloud verdict ➔ reset-both ➔ threat log/SCM, then the same attack without
+  FVP), the signature lifecycle (discovery ➔ signature ➔ prerequisites ➔
+  pre-filter ➔ protection ➔ disclosure ➔ content with the same Threat ID ➔ cloud
+  removal), and the admin panel's FVP demo.
+- Scenario 7: the same zero-day against ATP only and against ATP Plus with FVP.
+- Scenarios accept `collapseSecurity` (flows already did) so the tier is visible.
+- Facts follow PANW's public FVP / Advanced Forwarding docs and the lab's live
+  state; nothing from internal material.
+
 ### Engine fixes found while doing this
 
 - **Label shrink-to-fit never applied**: `.node-title` / `.node-subtitle` set

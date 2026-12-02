@@ -13,6 +13,8 @@ capture and, optionally, the expected threat id at run time.
   * client_payload(data)       client -> server TCP payload of the first flow that carries one
   * threat_log_query(...)      PAN-OS log query string built from validated values only
   * parse_clock / parse_log_job / parse_log_entries / parse_license / forwarding_state
+  * readiness: at_least, license_summary, devcert_status, forwarding_info, discovery_status,
+    legacy_client, policy_info (what FVP needs, as each unit reports it)
 """
 import ipaddress
 import re
@@ -290,6 +292,92 @@ def forwarding_state(xml_text):
     if "active" in t:
         return "enabled"
     return "unknown"
+
+
+# ---- readiness: what FVP needs, read from each unit (all read-only op commands) ------------
+# Minimums from PANW's FVP documentation; ATP Plus on VM-Series needs Flex (credits) licensing.
+MIN_SW, MIN_CONTENT = "12.2.4", "9157-10279"
+DEVCERT_CMD = "<show><device-certificate><status/></device-certificate></show>"
+DISCOVERY_CMD = "<show><paed><discovery-status/></paed></show>"
+SECCLIENT_CMD = "<show><ctd-agent><status><security-client/></status></ctd-agent></show>"
+PUSHED_CMD = "<show><config><pushed-shared-policy/></config></show>"
+PAE_RULE, DEMO_RULE = "pae-advanced-forwarding", "panel-fvp-demo"
+
+
+def at_least(value, minimum):
+    """'12.2.4-h1' >= '12.2.4', '9174-10361' >= '9157-10279': numeric parts compared in order."""
+    nums = lambda v: [int(x) for x in re.findall(r"\d+", v or "")]
+    return bool(value) and nums(value) >= nums(minimum)
+
+
+def license_summary(xml_text):
+    """(atp_plus, 'what the unit has for threat prevention') from `request license info`."""
+    lic = parse_license(xml_text)
+    names = [f["feature"] for f in lic["features"] if re.search(r"threat", f["feature"], re.I)
+             and f["expired"].lower() != "yes"]
+    return lic["atp_plus"], ", ".join(names) or "no threat licence"
+
+
+def devcert_status(xml_text):
+    m = re.search(r"status:\s*(\w+)", _text(xml_text), re.I)
+    return m.group(1) if m else "unknown"
+
+
+def forwarding_info(xml_text):
+    """('enabled'|'disabled'|'unknown', number of ACTIVE data-plane connections)."""
+    return forwarding_state(xml_text), len(re.findall(r"State:\s*ACTIVE", _text(xml_text)))
+
+
+def discovery_status(xml_text):
+    """Last PAE discovery job: 'Completed (HTTP 200)', or 'never ran'."""
+    t = _text(xml_text)
+    st = re.findall(r"^\s*Status:[ \t]*(\S+)", t, re.M)
+    if not st:
+        return "never ran"
+    code = re.findall(r"HTTP Code:\s*(\d+)", t)
+    return st[-1] + (f" (HTTP {code[-1]})" if code else "")
+
+
+def legacy_client(xml_text):
+    """State of the legacy WifUpload client: with Advanced Forwarding on it is disabled on purpose."""
+    t = _text(xml_text)
+    block = t.split("WifUpload", 1)[1].split("Security Client", 1)[0] if "WifUpload" in t else ""
+    if "Advanced Forwarding" in block:
+        return "disabled (Advanced Forwarding mode)"
+    m = re.search(r"Cloud connection:\s*(\w+)", block)
+    return f"{m.group(1)} (legacy transport)" if m else "unknown"
+
+
+def _entry(root, section, name):
+    for sec in root.iter(section):
+        for e in sec.iter("entry"):
+            if e.get("name") == name:
+                return e
+    return None
+
+
+def _members(e, tag):
+    return [m.text or "" for t in e.iter(tag) for m in t.iter("member")] if e is not None else []
+
+
+def policy_info(xml_text):
+    """From the SCM-pushed policy: the demo rule, its profile group, the Vulnerability Protection
+    profile in it and whether that profile carries an FVP block; and the Advanced Forwarding rule."""
+    root = ET.fromstring(xml_text)
+    rules = {e.get("name"): e for sec in root.iter("security") for e in sec.iter("entry") if e.get("name")}
+    out = {"demo_rule": DEMO_RULE in rules, "pae_rule": PAE_RULE in rules, "group": "", "profile": "", "fvp": ""}
+    groups = _members(rules.get(DEMO_RULE), "group")
+    if groups:
+        out["group"] = groups[0]
+        vp = _members(_entry(root, "profile-group", groups[0]), "vulnerability")
+        out["profile"] = vp[0] if vp else ""
+    prof = _entry(root, "vulnerability", out["profile"]) if out["profile"] else None
+    if prof is not None:
+        # The tag name is not documented; anything FVP-like in the profile counts.
+        hits = [e for e in prof.iter() if re.search(r"fvp|frontier|virtual-patch", e.tag, re.I)]
+        on = any((x.text or "").strip().lower() == "yes" for h in hits for x in h.iter())
+        out["fvp"] = "enabled" if on else ("present, not enabled" if hits else "not in the profile")
+    return out
 
 
 # MSS of the demo session. The panel hosts (like every EC2 instance) use jumbo frames and would

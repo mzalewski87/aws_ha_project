@@ -173,6 +173,88 @@ class Firewall(unittest.TestCase):
         self.assertIn("<list>active</list>", f.FORWARDING_CMD)
 
 
+class Readiness(unittest.TestCase):
+    """Parsers for the readiness table; texts are the live 12.2.4 answers (2026-12-02)."""
+
+    def test_versions(self):
+        self.assertTrue(f.at_least("12.2.4", f.MIN_SW))
+        self.assertTrue(f.at_least("12.2.4-h2", f.MIN_SW))
+        self.assertTrue(f.at_least("12.3.0", f.MIN_SW))
+        self.assertFalse(f.at_least("12.2.3", f.MIN_SW))
+        self.assertTrue(f.at_least("9174-10361", f.MIN_CONTENT))
+        self.assertFalse(f.at_least("9157-10100", f.MIN_CONTENT))
+        self.assertFalse(f.at_least("", f.MIN_CONTENT))
+
+    def test_license_summary(self):
+        x = """<response><result><licenses>
+        <entry><feature>Adv Threat Prevention</feature><description>Adv Threat Prevention Sub</description><expired>no</expired></entry>
+        <entry><feature>Threat Prevention</feature><description>Threat Prevention</description><expired>no</expired></entry>
+        <entry><feature>DNS Security</feature><description>x</description><expired>no</expired></entry>
+        </licenses></result></response>"""
+        self.assertEqual(f.license_summary(x), (False, "Adv Threat Prevention, Threat Prevention"))
+        y = x.replace("Adv Threat Prevention</feature><description>Adv Threat Prevention Sub",
+                      "Advanced Threat Prevention Plus</feature><description>ATPPlus")
+        self.assertTrue(f.license_summary(y)[0])
+
+    def test_devcert(self):
+        x = ("<response><result>Device Certificate information:\n\tCurrent device certificate status: Valid\n"
+             "\tNot valid after: 2027/02/17 11:13:02 PST\n\tLast fetched status: failure</result></response>")
+        self.assertEqual(f.devcert_status(x), "Valid")
+        self.assertEqual(f.devcert_status("<response><result></result></response>"), "unknown")
+
+    def test_forwarding_info(self):
+        self.assertEqual(f.forwarding_info("<response><result>Advanced Forwarding is not enabled</result></response>"),
+                         ("disabled", 0))
+        x = ("<response><result>Active Connections:\n Total connections in list Active: 2\n"
+             " ID: 12 State: ACTIVE\n ID: 14 State: ACTIVE</result></response>")
+        self.assertEqual(f.forwarding_info(x), ("enabled", 2))
+
+    def test_discovery(self):
+        self.assertEqual(f.discovery_status("<response><result>PAE Job Status:\n  Recent Jobs:\n</result></response>"),
+                         "never ran")
+        x = ("<response><result>PAE Job Status:\n Recent Jobs:\n Service: pae\n Operation: Discovery\n"
+             " Status: Completed\n CURL Code: 0\n HTTP Code: 200\n SVC Status Code: Valid</result></response>")
+        self.assertEqual(f.discovery_status(x), "Completed (HTTP 200)")
+
+    def test_legacy_client(self):
+        on = ("<response><result>Security Client WifUpload(0)\n\tCurrent cloud server: \thawkeye.services-edge."
+              "paloaltonetworks.com:443\n\tCloud connection: \tconnected\nSecurity Client ADNS(1)\n"
+              "\tCloud connection: \tconnected</result></response>")
+        self.assertEqual(f.legacy_client(on), "connected (legacy transport)")
+        off = on.replace("\tconnected\nSecurity Client ADNS", "\tdisconnected\n\tState Disabled (6), last err SC 0 "
+                         "(WifUpload): Disabled due to Advanced Forwarding Mode\nSecurity Client ADNS")
+        self.assertEqual(f.legacy_client(off), "disabled (Advanced Forwarding mode)")
+        self.assertEqual(f.legacy_client("<response><result>nothing</result></response>"), "unknown")
+
+    POLICY = """<response status="success"><result><policy><panorama>
+      <profile-group>
+        <entry name="best-practice"><vulnerability><member>best-practice</member></vulnerability></entry>
+        <entry name="lab-threat-prevention" uuid="u1"><spyware><member>best-practice</member></spyware>
+          <vulnerability><member>best-practice-1</member></vulnerability></entry>
+      </profile-group>
+      <profiles><vulnerability>
+        <entry name="best-practice"><rules><entry name="simple-client-critical"><severity><member>critical</member></severity></entry></rules></entry>
+        <entry name="best-practice-1" uuid="u2"><cloud-inline-analysis>yes</cloud-inline-analysis>
+          <rules><entry name="simple-client-critical"><action><reset-both/></action></entry></rules>%s</entry>
+      </vulnerability></profiles>
+      <pre-rulebase><security><rules>
+        <entry name="gp-users-to-internal" uuid="r1"><profile-setting><group><member>lab-threat-prevention</member></group></profile-setting></entry>
+        <entry name="panel-fvp-demo" uuid="r2"><profile-setting><group><member>lab-threat-prevention</member></group></profile-setting></entry>
+      </rules></security></pre-rulebase>
+    </panorama></policy></result></response>"""
+
+    def test_policy_info(self):
+        self.assertEqual(f.policy_info(self.POLICY % ""),
+                         {"demo_rule": True, "pae_rule": False, "group": "lab-threat-prevention",
+                          "profile": "best-practice-1", "fvp": "not in the profile"})
+        on = self.POLICY % "<frontier-virtual-patching><enable>yes</enable></frontier-virtual-patching>"
+        on = on.replace('<entry name="gp-users', '<entry name="pae-advanced-forwarding"/><entry name="gp-users')
+        r = f.policy_info(on)
+        self.assertEqual((r["fvp"], r["pae_rule"]), ("enabled", True))
+        self.assertEqual(f.policy_info(self.POLICY % "<fvp><enable>no</enable></fvp>")["fvp"], "present, not enabled")
+        none = f.policy_info("<response><result><policy/></result></response>")
+        self.assertEqual((none["demo_rule"], none["profile"], none["fvp"]), (False, "", ""))
+
 
 class Send(unittest.TestCase):
     """send_payload against real local sockets."""

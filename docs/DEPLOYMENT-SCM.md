@@ -37,7 +37,7 @@
 > - The root CA's CRL in AD (see [PKI](#pki-notes)).
 > - Frontier Virtual Patching end to end: the optional module and the panel's demo trigger are
 >   in place, but the lab units lack the ATP Plus licence and Advanced Forwarding (checked
->   2026-12-01); see [Frontier Virtual Patching](#frontier-virtual-patching).
+>   2026-12-02); see [Frontier Virtual Patching](#frontier-virtual-patching).
 >
 > Path A (Panorama, [DEPLOYMENT.md](DEPLOYMENT.md)) is unchanged.
 
@@ -781,44 +781,62 @@ only works when the rule is created, so an existing rule has to be recreated.
 
 ### Frontier Virtual Patching
 
-Sources: PANW *Configure Frontier Virtual Patching (Strata Cloud Manager)*, *Configure Advanced
-Forwarding Settings*, the solution guide *Protecting Vulnerable Systems by Using Frontier Virtual
-Patching* (2026), checked against the live lab.
+Sources: PANW *Frontier Virtual Patching*, *Configure Frontier Virtual Patching*, *Frontier
+Virtual Patching Signature Lifecycle*, *Configure Advanced Forwarding Settings*, *Advanced Threat
+Prevention License Options* (all 2026) and the solution guide *Protecting Vulnerable Systems by
+Using Frontier Virtual Patching*, checked against the live lab.
+
+**How it works.** FVP signatures cover vulnerabilities that are not public yet; they stay in the
+PANW cloud (vaulted). With FVP on, the firewall downloads a pre-filter; sessions that match it go
+to the FVP cloud over **Advanced Forwarding** (PAE) and the cloud answers malicious or benign. A
+block action (`reset-*`, `default`) holds the session until the verdict, `alert` mirrors it.
+Malicious verdicts are logged as *Pre-Disclosure Vulnerability Exploit* with a unique Threat ID
+and a Cloud Report ID. After the vendor discloses the flaw the signature moves into a normal
+content release with the same Threat ID; the cloud keeps it up to 7 days longer. The viewer
+animates this (flows 10–12, scenario 7).
 
 **FVP is a checkbox in a Vulnerability Protection profile**: tab *Frontier Virtual Patching* →
 *Enable Pre-emptive Protections with Frontier Virtual Patching*, plus an action per severity
-(Critical/High/Medium zero-day; default `alert`, `reset-both` recommended). The predefined
-`best-practice` profile is read-only with the checkbox off, so `lab-threat-prevention` alone does
-**not** enable FVP.
+(Critical/High/Medium; default `alert`, `reset-both` recommended). The predefined `best-practice`
+profile is read-only with the checkbox off, so `lab-threat-prevention` alone does **not** enable
+FVP. Firewalls without ATP Plus do not see the tab at all.
 
-#### Prerequisites and their state in the lab (read on the units 2026-12-01)
+#### Prerequisites and their state in the lab (read on all four units 2026-12-02)
 
-| Prerequisite | Lab state | How to check |
+| Prerequisite | Lab state | How to check (CLI) |
 |---|---|---|
-| PAN-OS 12.2.4+ | OK, all 4 units | SCM device list / `show system info` |
+| PAN-OS 12.2.4+ | OK | `show system info` |
 | Content 9157-10279 or later | OK (9174-10361) | `show system info` (app-version) |
-| **ATP Plus licence** | **missing**: units carry *Adv Threat Prevention* only | `request license info` must list *Advanced Threat Prevention Plus* (description *ATPPlus*) |
-| SCM release with FVP (2026.r4 per the solution guide; earlier only when PANW enables it for the tenant) | tenant-dependent | the FVP section appears in a Vulnerability Protection profile |
-| **Advanced Forwarding** on every unit | **off** (units upgraded to 12.2.x keep it off) | `debug dataplane pae show connections list active` (at least 4 ACTIVE on VM-Series), `show paed cloud-status` (discovery *Connected*), `show ctd-agent status security-client` (WifUpload *Disabled due to Advanced Forwarding Mode*) |
-| FVP FQDNs reachable | check after enabling | `show paed fqdns` |
-| VP profile with FVP ticked, in the group on the rules | not yet (needs the two above) | SCM UI; `threat_vulnerability_profile` |
-| Logs to Strata Logging Service | OK (rules log to Cortex Data Lake) | Log Viewer shows the threat entries and the cloud report |
+| **ATP Plus licence** (VM-Series: **VM Flex / Software NGFW credits only**; fixed VM licences cannot carry it) | **missing on all 4**: a fresh `request license fetch` returns *Adv Threat Prevention* + *Threat Prevention*, issued 2026-11-19 | `request license info` must list *Advanced Threat Prevention Plus* (description *ATPPlus*) |
+| Device certificate | OK (valid) | `show device-certificate status` |
+| SCM release with the FVP tab | tenant-dependent | the tab appears in a Vulnerability Protection profile |
+| **Advanced Forwarding** | **off**: SCM pushes only the Content Cloud service URL (`hawkeye`), no PAE settings; discovery never ran; the legacy WifUpload client is *connected* | `debug dataplane pae show connections list active` (VM-Series: 4–8 *ACTIVE*), `show paed discovery-status` (*Completed*, HTTP 200), `show paed fqdns`, `show ctd-agent status security-client` (WifUpload *Disabled due to Advanced Forwarding Mode*) |
+| Rule for Advanced Forwarding over the management interface | in code (`fvp_enabled`): `pae-advanced-forwarding` | `show running security-policy` |
+| Outbound 443 to `cds.fvp.tpcloud.paloaltonetworks.com`, `storage.googleapis.com` | management egress is open | after enabling, check the threat log and `show paed fqdns` |
+| VP profile with FVP ticked, in the group on the rules | `best-practice-1` in `lab-threat-prevention`, no FVP block yet | `show config pushed-shared-policy` |
+| Logs to Strata Logging Service | OK | Log Viewer shows the threat entries and the cloud report |
 
-ATP Plus: in the Customer Support Portal edit the VM-Series deployment profile, select *Advanced
-Threat Prevention Plus* and clear *Advanced Threat Prevention* (only one can be selected), then
-fetch the licence on every unit (`request license fetch`). Check the credit cost first. A fetch
-that still returns *Adv Threat Prevention Sub* with the old issue date means the licensing server
-does not yet associate ATP Plus with that serial (seen 2026-12-01 right after the profile change):
-check that the units' serials belong to the edited profile, then fetch again.
+The admin panel's FVP page reads every row above from each unit and shows how it is deployed.
 
-Advanced Forwarding: SCM UI, *Network & Device → Device Setup → Content-ID → Content Cloud
-Settings → Enable Advanced Forwarding*, push. The lab's service account gets HTTP 403 on
-`/config/device/v1/content-cloud-settings`, and neither the API nor the `scm` provider (1.0.13,
-1.0.14 beta) has the field, so it is a UI step. **Check after enabling** that the PAE
-connections come up: they are opened from the data plane, and on AWS an untrust interface
-address without an EIP cannot reach the internet (the IGW drops it, as in the path A NAT lesson).
-If they stay down, give the connections a source with a public address (service route / SNAT to
-the floating `.100`).
+**ATP Plus.** In the Customer Support Portal edit the VM-Series Flex deployment profile, select
+*Advanced Threat Prevention Plus* and clear *Advanced Threat Prevention* (only one can be
+selected), then `request license fetch` on every unit. If the fetch still returns *Adv Threat
+Prevention Sub* with the old issue date (the case on 2026-12-01 and again on 2026-12-02, all four
+units), the licensing server does not associate ATP Plus with those serials: check that the
+units' serials (SCM device list) belong to the profile you edited — its auth code is the one in
+the bootstrap (`secrets.env`) — and that the profile change was saved, then fetch again.
+
+**Advanced Forwarding.** PANW: enabled by default on new platforms with 12.2.2+, disabled on units
+upgraded from older releases, and "explicitly set it in your management configuration". In SCM
+it sits in *Configuration → NGFW and Prisma Access → Network & Device → Device Setup → Content-ID
+→ Content Cloud Settings → Enable Advanced Forwarding*. In the lab SCM currently pushes only the
+service URL there; check the dialog again once ATP Plus is on the units, and tick it and push if
+Advanced Forwarding is still off. The service account gets HTTP 403 on that part of the API and the `scm` provider (1.0.13,
+1.0.14 beta) has no field for it. By default the PAE connections leave through the **management
+interface** from the reserved range `127.140.0.0/16`, which the rulebase evaluates, hence rule
+`pae-advanced-forwarding` (apps `paloalto-pae-discovery-service`, `paloalto-pae-service`,
+`paloalto-chs-service`, present in content 9174). A data-plane service route would be faster but
+would need a source address with a public path (untrust primaries have no EIP).
 
 #### Enabling it (module, off by default)
 
@@ -830,7 +848,8 @@ the floating `.100`).
    best-practice and shows any FVP field once the API exposes one.
 2. `phase2-scm-config/terraform.tfvars`: `threat_vulnerability_profile = "<the clone>"` and
    `fvp_enabled = true`; apply; `scm-push.sh`. `fvp_enabled` refuses the predefined
-   `best-practice` and adds rule `panel-fvp-demo` (see the demo below). Until FVP is ticked
+   `best-practice` and adds rules `pae-advanced-forwarding` (above) and `panel-fvp-demo` (see
+   the demo below). Until FVP is ticked
    the clone behaves exactly like best-practice, so this can be done ahead of the SCM release.
 3. Once the SCM release shows the FVP section: open the clone, tick FVP, set the three actions
    to `reset-both`, Save, push. (Saving FVP on a **folder** clone failed once with
@@ -857,8 +876,12 @@ threat log for that destination.
   `scm-gp-local.sh cleanup`, so recreate it per unit first (`FW_IP=<unit> GW_FQDN=gw-a.<zone>
   CERT_CN=gp.<zone> bash scripts/scm-gp-local.sh admin`; GW_FQDN/CERT_CN are required even
   though `admin` does not use them) and remove it again with `cleanup` afterwards.
-- Page: readiness per unit (PAN-OS, content, ATP Plus, Advanced Forwarding; "unknown" when the
-  read-only role may not run a check), upload of the demo capture (.pcap/.pcapng) with an optional
+- Page: a requirements table with, per unit, what the firewall reports right now (PAN-OS,
+  content, licence, device certificate, Advanced Forwarding and its active connections, PAE
+  discovery, the legacy WifUpload client, the pushed `pae-advanced-forwarding` and
+  `panel-fvp-demo` rules, the profile group, its Vulnerability Protection profile and whether that
+  profile carries an FVP block) and how each requirement is deployed; "unknown" when the
+  read-only role may not run a check. Upload of the demo capture (.pcap/.pcapng) with an optional
   expected threat id, *Send the demo session* (operators), and the runs with the matching
   threat-log entries (action, rule, cloud report id). Runs share the failover lease, so a demo
   never runs during a failover test.

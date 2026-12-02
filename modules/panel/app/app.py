@@ -1018,32 +1018,93 @@ def home_units():
     return us or units()
 
 
+# What FVP needs, how each requirement is deployed, and how to judge a unit's answer. Read live
+# from every unit of this region's pair; nothing here is assumed.
+FVP_REQS = [
+    ("PAN-OS", f"{fv.MIN_SW} or later", "scripts/scm-upgrade.sh",
+     lambda u: (u["sw"], fv.at_least(u["sw"], fv.MIN_SW))),
+    ("Content (apps + threats)", f"{fv.MIN_CONTENT} or later", "SCM dynamic updates; scm-gp-local.sh content",
+     lambda u: (u["content"], fv.at_least(u["content"], fv.MIN_CONTENT))),
+    ("Licence", "Advanced Threat Prevention Plus", "CSP: deployment profile (VM Flex credits), then request license fetch",
+     lambda u: (u["lic"], u["atp_plus"])),
+    ("Device certificate", "Valid", "registration PIN at bootstrap",
+     lambda u: (u["devcert"], u["devcert"].lower() == "valid" if u["devcert"] != "unknown" else None)),
+    ("Advanced Forwarding", "enabled, active data-plane connections",
+     "SCM: Device Setup > Content-ID > Content Cloud Settings > Enable Advanced Forwarding",
+     lambda u: (u["af"] + (f", {u['af_conns']} active" if u["af"] == "enabled" else ""),
+                None if u["af"] == "unknown" else u["af"] == "enabled" and u["af_conns"] > 0)),
+    ("PAE discovery", "Completed (HTTP 200)", "follows Advanced Forwarding; rule pae-advanced-forwarding",
+     lambda u: (u["disc"], None if u["disc"] == "unknown" else u["disc"].startswith("Completed (HTTP 200"))),
+    ("Legacy cloud client (WifUpload)", "disabled (Advanced Forwarding mode)", "follows Advanced Forwarding",
+     lambda u: (u["legacy"], None if u["legacy"] == "unknown" else u["legacy"].startswith("disabled"))),
+    (f"Rule {fv.PAE_RULE}", "pushed", "code: fvp_enabled (phase2-scm-config/fvp.tf)",
+     lambda u: _pol(u, lambda p: ("pushed" if p["pae_rule"] else "missing", p["pae_rule"]))),
+    (f"Rule {fv.DEMO_RULE}", "pushed, with a profile group", "code: fvp_enabled + threat_prevention",
+     lambda u: _pol(u, lambda p: (p["group"] or ("no group" if p["demo_rule"] else "missing"), bool(p["group"])))),
+    ("Vulnerability Protection profile", "a clone of best-practice", "code: threat_vulnerability_profile",
+     lambda u: _pol(u, lambda p: (p["profile"] or "-", bool(p["profile"]) and p["profile"] != "best-practice"))),
+    ("FVP in that profile", "enabled (reset-both recommended)",
+     "SCM UI: profile > Frontier Virtual Patching tab (needs ATP Plus and the SCM release)",
+     lambda u: _pol(u, lambda p: (p["fvp"] or "-", p["fvp"] == "enabled"))),
+]
+
+
+def _pol(u, fn):
+    return fn(u["policy"]) if u.get("policy") else ("unknown", None)
+
+
+def _probe(ip, cmd, parse, default="unknown", timeout=15):
+    """One read-only check; a command the panel-ro role may not run shows as unknown."""
+    try:
+        return parse(fw_op(ip, cmd, timeout=timeout))
+    except Exception:
+        return default
+
+
+def _unit_readiness(name, u):
+    ip = u["ip"]
+    row = {"unit": name, "ip": ip}
+    try:
+        v = fv.parse_versions(fw_op(ip, core.INFO_CMD, timeout=8))
+        row.update(sw=v["sw-version"], content=v["app-version"],
+                   state=core.parse_ha(fw_op(ip, core.HA_CMD, timeout=8)).get("state"))
+    except Exception as exc:
+        return {**row, "error": safe_error(exc)}
+    row["atp_plus"], row["lic"] = _probe(ip, fv.LICENSE_CMD, fv.license_summary, (None, "unknown"))
+    row["devcert"] = _probe(ip, fv.DEVCERT_CMD, fv.devcert_status)
+    row["af"], row["af_conns"] = _probe(ip, fv.FORWARDING_CMD, fv.forwarding_info, ("unknown", 0))
+    row["disc"] = _probe(ip, fv.DISCOVERY_CMD, fv.discovery_status)
+    row["legacy"] = _probe(ip, fv.SECCLIENT_CMD, fv.legacy_client)
+    row["policy"] = _probe(ip, fv.PUSHED_CMD, fv.policy_info, None, timeout=30)
+    return row
+
+
 def fvp_readiness():
-    """Per unit: versions, ATP Plus licence, Advanced Forwarding (cached a minute). Each probe is
-    best effort: a command the panel-ro role may not run shows as "unknown", not as an error."""
+    """{units, reqs}: every requirement x every unit of this region's pair (cached a minute)."""
     if _fvp_ready["data"] is not None and time.time() - _fvp_ready["ts"] < 60:
         return _fvp_ready["data"]
-    rows = []
-    for name, u in sorted(home_units().items()):
-        row = {"unit": name, "ip": u["ip"]}
-        try:
-            row.update(fv.parse_versions(fw_op(u["ip"], core.INFO_CMD, timeout=8)))
-            row["state"] = core.parse_ha(fw_op(u["ip"], core.HA_CMD, timeout=8)).get("state")
-        except Exception as exc:
-            row["error"] = safe_error(exc)
-            rows.append(row)
-            continue
-        try:
-            row["atp_plus"] = "yes" if fv.parse_license(fw_op(u["ip"], fv.LICENSE_CMD, timeout=15))["atp_plus"] else "no"
-        except Exception:
-            row["atp_plus"] = "unknown"
-        try:
-            row["forwarding"] = fv.forwarding_state(fw_op(u["ip"], fv.FORWARDING_CMD, timeout=15))
-        except Exception:
-            row["forwarding"] = "unknown"
-        rows.append(row)
-    _fvp_ready.update(ts=time.time(), data=rows)
-    return rows
+    us = sorted(home_units().items())
+    out = [None] * len(us)
+
+    def work(i, name, u):
+        out[i] = _unit_readiness(name, u)
+    ts = [threading.Thread(target=work, args=(i, n, u)) for i, (n, u) in enumerate(us)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join(90)
+    units = [r or {"unit": n, "ip": u["ip"], "error": "no answer in time"} for r, (n, u) in zip(out, us)]
+    reqs = []
+    for label, need, how, judge in FVP_REQS:
+        cells = []
+        for r in units:
+            text, ok = ("-", None) if r.get("error") else judge(r)
+            cells.append({"text": text, "cls": "ok" if ok else ("" if ok is None else "err")})
+        reqs.append({"label": label, "need": need, "how": how, "cells": cells})
+    missing = sum(c["cls"] != "ok" for q in reqs for c in q["cells"])
+    data = {"units": units, "reqs": reqs, "missing": missing, "ready": missing == 0 and bool(units)}
+    _fvp_ready.update(ts=time.time(), data=data)
+    return data
 
 
 def fvp_send(host, port, payload):
@@ -1196,15 +1257,15 @@ def fvp():
         pcap = None
     host, port = fvp_target()
     meta = {"operator": operator, "target": f"{host}:{port}"}
-    return page("""<div class=card><h2>Frontier Virtual Patching: readiness of this region's firewalls</h2>
-<table><tr><th>Unit<th>HA<th>PAN-OS<th>Content<th>ATP Plus<th>Advanced Forwarding</tr>
-{% for r in ready %}<tr><td>{{ r.unit }} <span class=muted>{{ r.ip }}</span>
-{% if r.error %}<td colspan=5 class=err>{{ r.error }}{% else %}<td>{{ r.state }}<td>{{ r['sw-version'] }}<td>{{ r['app-version'] }}
-<td class="{{ 'ok' if r.atp_plus == 'yes' else 'err' if r.atp_plus == 'no' }}">{{ r.atp_plus }}
-<td class="{{ 'ok' if r.forwarding == 'enabled' else 'err' if r.forwarding == 'disabled' }}">{{ r.forwarding }}{% endif %}</tr>{% endfor %}</table>
-<p class=muted>FVP needs PAN-OS 12.2.4+, current content, the ATP Plus licence, Advanced Forwarding on every unit, and a
-Vulnerability Protection profile with FVP ticked in the security profile group of the matching rule. "unknown" = the
-panel's read-only role may not run that check; verify on the CLI.</p></div>
+    return page("""<div class=card><h2>Frontier Virtual Patching: what is required, loaded and deployed</h2>
+<p class="{{ 'ok' if ready.ready else 'err' }}"><b>{{ 'Ready: every requirement is met on every unit.' if ready.ready
+else 'Not ready: ' ~ ready.missing ~ ' requirement(s) not met (red) or not readable (no colour).' }}</b></p>
+<table><tr><th>Requirement<th>Required{% for u in ready.units %}<th>{{ u.unit }} <span class=muted>{{ u.state or '' }}</span>{% endfor %}<th>Deployed by</tr>
+{% for q in ready.reqs %}<tr><td>{{ q.label }}<td class=muted>{{ q.need }}{% for c in q.cells %}<td class="{{ c.cls }}">{{ c.text }}{% endfor %}<td class=muted>{{ q.how }}</tr>{% endfor %}
+{% for u in ready.units if u.error %}<tr><td colspan=9 class=err>{{ u.unit }} ({{ u.ip }}): {{ u.error }}</tr>{% endfor %}</table>
+<p class=muted>Columns per unit = what the firewall reports right now (read-only commands, refreshed every minute).
+Not readable from a firewall: the tenant's Strata Cloud Manager release that shows the FVP tab. Outbound HTTPS to
+cds.fvp.tpcloud.paloaltonetworks.com and storage.googleapis.com is needed once FVP is on.</p></div>
 <div class=card><h2>Demo capture</h2>
 {% if pcap %}<p>Stored: <code>{{ pcap.name }}</code>, {{ pcap.size }} bytes, sha256 <code>{{ pcap.sha256[:16] }}</code>…,
 {{ pcap.packets }} packets; client data {{ pcap.payload_len }} bytes (originally {{ pcap.orig_client }} → {{ pcap.orig_server }});

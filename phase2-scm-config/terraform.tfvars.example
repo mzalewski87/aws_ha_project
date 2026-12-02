@@ -25,7 +25,7 @@ scm_client_id = "<service-account>@<tsg>.iam.panserviceaccount.com"
 # threat_vulnerability_profile = "best-practice"  # FVP: a clone with FVP ticked, made in the SCM UI
 
 # --- Frontier Virtual Patching (optional; docs/DEPLOYMENT-SCM.md) ---
-# fvp_enabled      = false               # guard on the VP profile + rule panel-fvp-demo (root panel_fvp_demo)
+# fvp_enabled      = false               # guard on the VP profile + rules pae-advanced-forwarding, panel-fvp-demo (root panel_fvp_demo)
 # fvp_demo_targets = ["10.12.0.10/32"]   # Spoke 1 Apache
 
 # --- SaaS tenant control (optional; run D in docs/DEPLOYMENT-SCM.md) ---

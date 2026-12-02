@@ -243,7 +243,7 @@ const ARCHITECTURE_DATA_EN = {
       content: `
         <ul>
           <li><strong>Advanced IP Defense</strong> (list mode, <code>ip_defense_mode = off | alert | block</code>): PANW's predefined IP lists (<code>panw-aipd-*</code>, Tor exit, bullet-proof, high-risk) at the top of the rulebase. <code>alert</code> = outbound allow + log; <code>block</code> = outbound deny + inbound deny for listed sources. Verified with <code>test security-policy-match</code>.</li>
-          <li><strong>Frontier Virtual Patching</strong>: a checkbox in a Vulnerability Protection profile (the predefined <code>best-practice</code> has it off); needs ATP Plus, <strong>PAN-OS 12.2.4+</strong> (the reason for the in-place upgrade), SCM 2026.r4+ and <strong>Advanced Forwarding</strong> on every firewall (disabled by default on units upgraded to 12.2.x). The profile group <code>lab-threat-prevention</code> on every allow rule points at <code>threat_vulnerability_profile</code>. Optional module (<code>fvp_enabled</code> + <code>panel_fvp_demo</code>): the admin panel shows FVP readiness per unit and replays a demo capture's client data over a real session to the Spoke 1 server through the firewalls, then reads the threat log back.</li>
+          <li><strong>Frontier Virtual Patching</strong> (ATP Plus): pre-disclosure signatures held in the PANW cloud; the firewall downloads a pre-filter and sends matching sessions over <strong>Advanced Forwarding</strong> for a verdict (flows 10–12, scenario 7). Needs per unit: the ATP Plus licence (VM-Series: VM Flex credits only), <strong>PAN-OS 12.2.4+</strong>, content 9157-10279+, Advanced Forwarding active (management-plane connections from <code>127.140.0.0/16</code> need rule <code>pae-advanced-forwarding</code>, added by <code>fvp_enabled</code>), the SCM release with the FVP tab, and FVP ticked in the Vulnerability Protection profile set as <code>threat_vulnerability_profile</code> (the predefined <code>best-practice</code> is read-only with it off). The admin panel's FVP page shows every requirement as each unit reports it, and replays a demo capture over a real session to Spoke 1. <em>Lab 2026-12-02: no unit has ATP Plus yet, Advanced Forwarding is off.</em></li>
           <li><strong>SaaS tenant control</strong> (optional, <code>saas_tenant_control</code>): SSL Forward Proxy only for a SaaS URL category and chosen GlobalProtect users, plus the vendors' tenant-restriction headers (Google <code>X-GoogApps-Allowed-Domains</code> verified live; Anthropic/ChatGPT prepared). Forward-trust CA = AD CS subordinate. Header insertion does not reach HTTP/2, so ALPN is stripped; QUIC is blocked.</li>
         </ul>
       `
@@ -418,8 +418,10 @@ const ARCHITECTURE_DATA_EN = {
         "alert": "Outbound allow + log — a hit is visible by rule name in the traffic log",
         "block": "Outbound deny + inbound deny for listed sources",
         "Verified": "panw-aipd-c2-infra-ip-list expands to ~5500 addresses; test security-policy-match hits ipdef-outbound-alert / -block",
-        "Frontier Virtual Patching": "Checkbox in a Vulnerability Protection profile (best-practice clone in Global); profile group lab-threat-prevention on every allow rule; needs ATP Plus, PAN-OS 12.2.4+, Advanced Forwarding",
-        "FVP demo": "Optional (fvp_enabled + panel_fvp_demo): panel page with readiness per unit (ATP Plus, Advanced Forwarding), demo capture upload, replay over a real session to Spoke 1, threat-log readback",
+        "Frontier Virtual Patching": "Checkbox in a Vulnerability Protection profile (best-practice clone in Global); profile group lab-threat-prevention on every allow rule; needs ATP Plus (VM Flex), PAN-OS 12.2.4+, content 9157-10279+, Advanced Forwarding, the SCM release with the FVP tab",
+        "FVP module (fvp_enabled)": "Guard on the profile, rule pae-advanced-forwarding (127.140.0.0/16, paloalto-pae-* apps), rule panel-fvp-demo",
+        "FVP demo": "Optional (+ panel_fvp_demo): panel page listing every requirement, what each unit reports and how it is deployed; demo capture upload, replay over a real session to Spoke 1, threat-log readback",
+        "FVP lab state (2026-12-02)": "Licence on all 4 units: Adv Threat Prevention (no ATP Plus) after a fresh fetch; Advanced Forwarding off; best-practice-1 without an FVP block",
         "SaaS tenant control": "Optional: decrypt a SaaS URL category for chosen GP users, insert tenant headers (Google verified); ALPN stripped (no insertion over HTTP/2), QUIC blocked",
         "Side effect": "Each content download is followed by a ~2 min HA-Sync job; config writes then report \"A commit is pending\""
       }
@@ -597,6 +599,80 @@ const ARCHITECTURE_DATA_EN = {
         "Failover": "ReplaceRoute by the new active unit (seen in CloudTrail ~6 s after a suspend)",
         "Why the IP": "The plugin only rewrites routes pointing at ENIs it moves IPs from; without it spoke/east-west traffic was black-holed",
         "Terraform": "aws_route ignores network_interface_id (the plugin owns it at runtime)"
+      }
+    },
+    "attacker": {
+      id: "attacker",
+      name: "Attacker (Internet)",
+      category: "Threat scenario (path B, FVP)",
+      icon: "user-client",
+      mgmtPath: "B",
+      summary: "Sends an exploit for a vulnerability that has no CVE, no vendor patch and therefore no content signature yet. Used by the FVP flows and the zero-day scenario.",
+      details: {
+        "Target in the lab": "website.<zone> (CloudFront ➔ WAF ➔ NLB ➔ firewall DNAT ➔ Apache, rule inbound-app with lab-threat-prevention)",
+        "What stops it without FVP": "Nothing specific: WAF managed rules and the content-based signatures have no pattern for an undisclosed flaw",
+        "What stops it with FVP": "The pre-filter flags the session, the FVP cloud returns malicious, the firewall applies the severity action (reset-both recommended)"
+      }
+    },
+    "fvp-research": {
+      id: "fvp-research",
+      name: "FVP Research Pipeline",
+      category: "Palo Alto Networks cloud (ATP Plus)",
+      icon: "panw-threat",
+      mgmtPath: "B",
+      summary: "Where Frontier Virtual Patching signatures come from: vulnerabilities found before disclosure, turned into validated protections by an automated agentic pipeline.",
+      details: {
+        "NOVA": "Network and Open-Source Vulnerability Analyzer: frontier AI models scanning critical open-source repositories",
+        "Critical Defense Program": "Private pre-disclosure feeds from software, OT, IoT and medical device vendors",
+        "Clearinghouses": "Industry vulnerability clearinghouses",
+        "Signature generation": "Proof-of-concept exploits, multivariate protections for the root cause (not one exploit), validated against evasions",
+        "Source": "PANW docs: Frontier Virtual Patching; Frontier Virtual Patching Signature Lifecycle"
+      }
+    },
+    "fvp-cloud": {
+      id: "fvp-cloud",
+      name: "FVP Cloud (vaulted signatures)",
+      category: "Palo Alto Networks cloud (ATP Plus)",
+      icon: "panw-threat",
+      mgmtPath: "B",
+      summary: "Holds the pre-disclosure signatures and their inspection logic (vaulted: never shipped to firewalls), serves the pre-filter and returns a verdict for every forwarded session.",
+      details: {
+        "Endpoints (TCP 443)": "cds.fvp.tpcloud.paloaltonetworks.com (detection), storage.googleapis.com (signatures and pre-filter)",
+        "Pre-filter": "Downloaded after FVP is enabled and pushed; updated within hours of a new signature, no content update needed",
+        "Verdict": "Malicious = threat log entry with a unique Threat ID and a Cloud Report ID; benign = not logged",
+        "Action": "Per severity (critical / high / medium): alert (mirror), reset-* or default (hold until the verdict), allow (bypass)",
+        "Metadata while embargoed": "Name 'Pre-Disclosure Vulnerability Exploit', category code-execution, CVE 'Unassigned'",
+        "Licence": "Advanced Threat Prevention Plus. VM-Series: only with VM Flex (Software NGFW credits); fixed VM licences cannot carry it",
+        "Lab state 2026-12-02": "Not active: all four units still report Adv Threat Prevention only after a fresh request license fetch"
+      }
+    },
+    "pae": {
+      id: "pae",
+      name: "Advanced Forwarding (PAE)",
+      category: "Firewall ➔ cloud transport",
+      icon: "panw-logo",
+      mgmtPath: "B",
+      summary: "Payload Analysis Exchange: a pool of TLS connections opened directly from the data plane that carries FVP and inline-cloud-analysis submissions. Replaces the legacy WifUpload client.",
+      details: {
+        "Discovery": "pae-discovery.hawkeye.services-edge.paloaltonetworks.com assigns the regional advanced service address",
+        "Default": "On for new platforms with 12.2.2+; off on units upgraded from older releases; set it explicitly in the management config",
+        "Rule": "Over the management interface the connections come from 127.140.0.0/16 and are evaluated by the rulebase: fvp_enabled adds pae-advanced-forwarding (apps paloalto-pae-discovery-service, paloalto-pae-service, paloalto-chs-service) above deny-all",
+        "Where it is set (SCM)": "Device Setup ➔ Content-ID ➔ Content Cloud Settings ➔ Enable Advanced Forwarding; check it once ATP Plus is on the units",
+        "Verify (CLI)": "show paed discovery-status · show paed fqdns · debug dataplane pae show connections list active · show ctd-agent status security-client (WifUpload 'Disabled due to Advanced Forwarding Mode')",
+        "Lab state 2026-12-02": "Not enabled; SCM pushes only the Content Cloud service URL; discovery never ran; WifUpload connected (legacy transport)"
+      }
+    },
+    "content-update": {
+      id: "content-update",
+      name: "Content Update (after disclosure)",
+      category: "Signature lifecycle",
+      icon: "panw-logo",
+      mgmtPath: "B",
+      summary: "When the vendor discloses the vulnerability, the FVP signature gets its CVE and full metadata and moves into a normal Apps+Threats content release with the SAME Threat ID.",
+      details: {
+        "Threat ID": "Unchanged, so exceptions made while the signature was in the cloud keep working",
+        "Overlap": "The cloud keeps the signature up to 7 days after the content release, for units that have not installed it yet",
+        "Evidence": "Pre-Disclosure Release date stays in the metadata (Threat Vault shows how long the protection existed before the first attack)"
       }
     },
     "dc-b": {
@@ -915,6 +991,126 @@ const ARCHITECTURE_DATA_EN = {
           nodes: ["admin-panel", "global-accelerator", "admin-panel", "fw-pair-b"]
         }
       ]
+    },
+    {
+      id: "flow-fvp-attack",
+      name: "10. Zero-Day Exploit Stopped by FVP (pre-disclosure)",
+      color: "#EF4444",
+      mgmtPath: "B",
+      collapseSecurity: true,
+      description: "An exploit for a vulnerability with no CVE and no patch hits the website. Standard signatures cannot know it; Frontier Virtual Patching (ATP Plus) catches it in the cloud before disclosure.",
+      steps: [
+        {
+          title: "Exploit Without a Signature",
+          text: "The attacker sends an exploit for an undisclosed flaw to website.<zone>. WAF managed rules and the content-based Vulnerability Protection signatures have nothing to match: no public signature exists yet.",
+          nodes: ["attacker", "waf", "cloudfront", "fw-pair-a"]
+        },
+        {
+          title: "Pre-Filter Match on the Data Plane",
+          text: "Rule inbound-app carries lab-threat-prevention, whose Vulnerability Protection profile has FVP enabled. The data plane checks the session against the pre-filter downloaded from the FVP cloud; sessions that do not match see no extra overhead.",
+          nodes: ["fw-pair-a", "threat-prevention"]
+        },
+        {
+          title: "Session Held and Forwarded over PAE",
+          text: "With a block action (reset-both) the firewall holds the session (forwarding mode) and sends it over Advanced Forwarding: TLS connections from the data plane; over the management interface they come from 127.140.0.0/16 and need rule pae-advanced-forwarding.",
+          nodes: ["fw-pair-a", "pae", "fvp-cloud"]
+        },
+        {
+          title: "Vaulted Verdict",
+          text: "The cloud evaluates the session against the full set of vaulted signatures and returns 'malicious'. The signature logic never leaves the cloud, so it cannot be reverse-engineered from a firewall.",
+          nodes: ["fvp-cloud", "pae", "fw-pair-a"]
+        },
+        {
+          title: "Reset-Both, Threat Log, SCM",
+          text: "The firewall resets both sides; Apache never receives the exploit. Threat log: 'Pre-Disclosure Vulnerability Exploit', severity per signature, a unique Threat ID and a Cloud Report ID, on the firewall and in SCM (Log Viewer, Activity Insights ➔ Pre-Disclosure Exploits).",
+          nodes: ["fw-pair-a", "scm"]
+        },
+        {
+          title: "The Same Attack Without FVP",
+          text: "With Advanced Threat Prevention only, the session passes and reaches the server: there is no content signature until the vendor discloses the flaw. With FVP set to 'alert' the session also continues (mirror mode) but the detection is logged.",
+          nodes: ["attacker", "cloudfront", "fw-pair-a", "apache-a"]
+        }
+      ]
+    },
+    {
+      id: "flow-fvp-lifecycle",
+      name: "11. FVP Signature Lifecycle (discovery ➔ protection ➔ content)",
+      color: "#F59E0B",
+      mgmtPath: "B",
+      collapseSecurity: true,
+      description: "From a vulnerability found by NOVA or a partner feed, through cloud protection on the firewalls, to a normal content signature after disclosure.",
+      steps: [
+        {
+          title: "1. Vulnerability Discovery",
+          text: "NOVA (frontier AI on critical open-source code), the Critical Defense Program (vendor pre-disclosure feeds) and clearinghouses report a flaw that is not public and has no patch.",
+          nodes: ["fvp-research"]
+        },
+        {
+          title: "2. Signature Generation",
+          text: "An automated pipeline builds proof-of-concept exploits, writes protections for the root cause (not one exploit) and validates them against evasions.",
+          nodes: ["fvp-research", "fvp-cloud"]
+        },
+        {
+          title: "3. Firewall Prerequisites",
+          text: "ATP Plus licence on each unit (VM-Series: VM Flex credits), PAN-OS 12.2.4+, content 9157-10279+, Advanced Forwarding active, the SCM release with the FVP tab, FVP ticked in the Vulnerability Protection profile, push. The admin panel shows each item per unit.",
+          nodes: ["scm", "fw-pair-a", "threat-prevention"]
+        },
+        {
+          title: "4. Pre-Filter Delivered",
+          text: "After the push the firewall downloads the pre-filter (storage.googleapis.com). New signatures update it within hours: no content release, no commit.",
+          nodes: ["fvp-cloud", "pae", "fw-pair-a"]
+        },
+        {
+          title: "5. Protected Before Disclosure",
+          text: "Matching sessions go to cds.fvp.tpcloud.paloaltonetworks.com; malicious verdicts are enforced per severity and logged with a Cloud Report ID.",
+          nodes: ["attacker", "fw-pair-a", "pae", "fvp-cloud"]
+        },
+        {
+          title: "6. Disclosure",
+          text: "The vendor publishes a patch: the signature gets its CVE, vendor ID, real name and description.",
+          nodes: ["fvp-research", "fvp-cloud"]
+        },
+        {
+          title: "7. Migration to Content",
+          text: "The signature ships in a normal Apps+Threats release with the same Threat ID, so exceptions keep working.",
+          nodes: ["content-update", "fw-pair-a"]
+        },
+        {
+          title: "8. Cloud Removal",
+          text: "The cloud keeps the signature up to 7 days after the release for units that are behind, then drops it. Threat Vault keeps the Pre-Disclosure Release date as evidence.",
+          nodes: ["fvp-cloud", "content-update"]
+        }
+      ]
+    },
+    {
+      id: "flow-fvp-panel-demo",
+      name: "12. Panel FVP Demo (lab trigger)",
+      color: "#A855F7",
+      mgmtPath: "B",
+      collapseSecurity: true,
+      description: "Optional module (fvp_enabled + panel_fvp_demo): the panel replays a PANW demo capture's client data over a real TCP session through the firewalls and reads the threat log back.",
+      steps: [
+        {
+          title: "Readiness",
+          text: "The FVP page reads every requirement live from both units (version, content, ATP Plus, device certificate, Advanced Forwarding, PAE discovery, the pushed rules and profile) and shows how each one is deployed.",
+          nodes: ["admin-panel", "tgw-a", "fw-pair-a"]
+        },
+        {
+          title: "Real Session to Spoke 1",
+          text: "An operator uploads the capture; the panel sends its client bytes to the Apache server (MSS 1360) through rule panel-fvp-demo with lab-threat-prevention.",
+          nodes: ["admin-panel", "tgw-a", "fw-pair-a", "tgw-a", "apache-a"]
+        },
+        {
+          title: "Cloud Verdict",
+          text: "When FVP is active the pre-filter matches and the session is checked by the FVP cloud over Advanced Forwarding.",
+          nodes: ["fw-pair-a", "pae", "fvp-cloud"]
+        },
+        {
+          title: "Result in the Panel",
+          text: "The panel shows what the session got back (reset or response) and the matching threat-log rows with the Cloud Report ID; details in SCM Log Viewer.",
+          nodes: ["fw-pair-a", "admin-panel", "scm"]
+        }
+      ]
     }
   ],
 
@@ -1118,6 +1314,59 @@ const ARCHITECTURE_DATA_EN = {
           status: "restored",
           message: "TGW pins both directions of a flow to the same attachment ENI, so return packets come back through the firewall that holds the session.",
           affectedNodes: ["tgw-a", "fw1-a"]
+        }
+      ]
+    },
+    {
+      id: "scenario-fvp-zero-day",
+      name: "Scenario 7: Zero-Day Before Disclosure (ATP vs ATP Plus with FVP)",
+      tag: "Threat Prevention",
+      mgmtPath: "B",
+      collapseSecurity: true,
+      focus: "global",
+      zoom: 0.88,
+      description: "The same exploit for an undisclosed vulnerability, first against a firewall with Advanced Threat Prevention only, then with ATP Plus and Frontier Virtual Patching.",
+      steps: [
+        {
+          phase: "Day 0: Flaw Found, Not Public",
+          status: "normal",
+          message: "NOVA or a partner feed finds a vulnerability. No CVE, no patch, no content signature.",
+          affectedNodes: ["fvp-research"],
+          badges: { "fvp-research": ["NO CVE", "#F59E0B"] }
+        },
+        {
+          phase: "Hours Later: Cloud Protection",
+          status: "action",
+          message: "A validated signature goes to the FVP cloud (vaulted) and the pre-filter on licensed firewalls is updated. No content release is needed.",
+          affectedNodes: ["fvp-cloud", "pae", "fw-pair-a"],
+          badges: { "fvp-cloud": ["SIGNATURE LIVE", "#10B981"] }
+        },
+        {
+          phase: "Attack: ATP Only",
+          status: "failure",
+          message: "Without ATP Plus the firewall has no signature for the flaw: the exploit passes rule inbound-app and reaches Apache.",
+          affectedNodes: ["attacker", "fw-pair-a", "apache-a"],
+          badges: { "apache-a": ["EXPLOITED", "#EF4444"] }
+        },
+        {
+          phase: "Attack: ATP Plus + FVP (reset-both)",
+          status: "restored",
+          message: "The pre-filter flags the session, the firewall holds it and asks the FVP cloud, the verdict is malicious and the session is reset. Threat log: Pre-Disclosure Vulnerability Exploit with a Cloud Report ID.",
+          affectedNodes: ["attacker", "fw-pair-a", "pae", "fvp-cloud"],
+          badges: { "fw-pair-a": ["RESET-BOTH", "#10B981"], "apache-a": ["PROTECTED", "#10B981"] }
+        },
+        {
+          phase: "Disclosure: Content Update",
+          status: "action",
+          message: "The vendor patches; the signature gets its CVE and ships in an Apps+Threats release with the same Threat ID.",
+          affectedNodes: ["content-update", "fw-pair-a"],
+          badges: { "content-update": ["CVE ASSIGNED", "#38BDF8"] }
+        },
+        {
+          phase: "Steady State",
+          status: "restored",
+          message: "Up to 7 days later the cloud copy is removed; the content signature protects every unit, licensed for ATP Plus or not.",
+          affectedNodes: ["fw-pair-a", "content-update"]
         }
       ]
     }
