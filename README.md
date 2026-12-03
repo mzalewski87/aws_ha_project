@@ -45,7 +45,8 @@ Path B quick start (details and exact commands in [docs/DEPLOYMENT-SCM.md](docs/
 2. B1–B3 `terraform.tfvars` with `management_mode = "scm"`, networking + firewalls, DNS delegation.
 3. B4 `phase2-scm-config` apply → `scm-onboard-fw.sh` → apply → `scm-ha.sh` → `scm-push.sh`.
 4. B4b `scm-upgrade.sh AWS-HA-Transit 12.2.4`.
-5. B5–B8 full `terraform apply`, PKI, GlobalProtect on each unit, panel accounts.
+5. B5–B8 full `terraform apply`, PKI, GlobalProtect on each unit (plus `scm-gp-local.sh forwarding`
+   for Advanced Forwarding), panel accounts.
 6. B9–B10 optional IP Defense; Region B + Global Accelerator.
 
 Design decisions D11/D12 are in [docs/ARCHITECTURE-DECISION.md](docs/ARCHITECTURE-DECISION.md).

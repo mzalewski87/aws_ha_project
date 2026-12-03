@@ -270,7 +270,11 @@ What each mode does:
   node, gateway and portal.
 - `letsencrypt` installs the real certificate. Run it right after `build`: until then the unit
   serves the placeholder certificate.
-- `cleanup` deletes `gpapi`. Run it **after B8 and B9**, which still need `gpapi`.
+- `forwarding` turns Advanced Forwarding on (needed for FVP and inline cloud analysis; the units
+  ship with a local override that disables it, PANW known issue PAN-331498). Per unit, `FW_IP`
+  required; see [Frontier Virtual Patching](#frontier-virtual-patching).
+- `cleanup` deletes `gpapi`. Run it **after B8 and B9** (and `forwarding`), which still need
+  `gpapi`.
 
 On an active unit, every Frontier Virtual Patching content download (every few minutes) triggers
 an HA-Sync of about 2 minutes. Config writes during it fail with "A commit is pending".
@@ -845,8 +849,9 @@ warns that the peer is not synchronised; answer `y` and do **not** run `sync-to-
 would overwrite the peer's local GP configuration. PANW warns of a short break in the cloud
 connection when switching. Afterwards: discovery *Completed* (HTTP 200), `show paed fqdns` lists
 the regional `pae` and `chs` FQDNs, WifUpload is *Disabled due to Advanced Forwarding Mode*, and
-the active units show 4 *ACTIVE* connections. The passive units show 0; no PANW document says
-whether that is expected (check again after a failover). By default the PAE connections leave through the **management
+the active units show 4 *ACTIVE* connections. The local value survives SCM pushes (checked after a
+push, 2026-12-03). The passive units show 0; no PANW document says whether that is expected, so
+check the newly active unit after a failover. By default the PAE connections leave through the **management
 interface** from the reserved range `127.140.0.0/16`, which the rulebase evaluates, hence rule
 `pae-advanced-forwarding` (apps `paloalto-pae-discovery-service`, `paloalto-pae-service`,
 `paloalto-chs-service`, present in content 9174). A data-plane service route would be faster but
@@ -854,6 +859,13 @@ would need a source address with a public path (untrust primaries have no EIP).
 
 #### Enabling it (module, off by default)
 
+0. Advanced Forwarding on **each** unit (local override, see above). Same environment as B7;
+   `gpapi` must exist on the unit (`admin`), remove it afterwards (`cleanup`):
+   ```bash
+   for ip in 10.10.0.11 10.10.0.12; do FW_IP=$ip bash scripts/scm-gp-local.sh forwarding; done
+   ```
+   It reads the local value first and commits only when it is not `yes` already. All four units
+   deployed so far carried the override, so run it on every rebuilt or new unit too.
 1. SCM UI: clone `best-practice` in *Security Services → Vulnerability Protection* (the lab
    uses a folder clone, `best-practice-1`). The clone cannot be made through the API:
    best-practice's informational/low rules use the default action, which the API reads back as
@@ -887,9 +899,8 @@ threat log for that destination.
   `web-browsing`, `lab-threat-prevention`). Without it the session hits `deny-all`.
 - `scripts/panel-setup.sh fw`: the `panel-ro` role now also reads logs (re-run it once). It
   needs a superuser on every unit; the temporary `gpapi` from B7 is gone after
-  `scm-gp-local.sh cleanup`, so recreate it per unit first (`FW_IP=<unit> GW_FQDN=gw-a.<zone>
-  CERT_CN=gp.<zone> bash scripts/scm-gp-local.sh admin`; GW_FQDN/CERT_CN are required even
-  though `admin` does not use them) and remove it again with `cleanup` afterwards.
+  `scm-gp-local.sh cleanup`, so recreate it per unit first (`FW_IP=<unit> bash
+  scripts/scm-gp-local.sh admin`) and remove it again with `cleanup` afterwards.
 - Page: a requirements table with, per unit, what the firewall reports right now (PAN-OS,
   content, licence, device certificate, Advanced Forwarding and its active connections, PAE
   discovery, the legacy WifUpload client, the pushed `pae-advanced-forwarding` and
