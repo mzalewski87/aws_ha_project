@@ -815,7 +815,7 @@ FVP. Firewalls without ATP Plus do not see the tab at all.
 | **ATP Plus licence** (VM-Series: **VM Flex / Software NGFW credits only**; fixed VM licences cannot carry it) | OK on all 4 after the Flex deployment profile got ATP Plus and `request license fetch` (issued 2026-12-02; the old *Adv Threat Prevention* entry is still listed) | `request license info` must list *Advanced Threat Prevention Plus* (description *ATPPlus*) |
 | Device certificate | OK (valid) | `show device-certificate status` |
 | FVP tab in SCM's Vulnerability Protection profile | not visible in the lab tenant yet | the tab appears in a Vulnerability Protection profile |
-| **Advanced Forwarding** | OK on all 4 since 2026-12-02, after clearing a local override (see below): discovery *Completed* (HTTP 200), WifUpload disabled; active units 4 *ACTIVE* connections, passive units 0 | `debug dataplane pae show connections list active` (VM-Series: 4–8 *ACTIVE*), `show paed discovery-status` (*Completed*, HTTP 200), `show paed fqdns`, `show ctd-agent status security-client` (WifUpload *Disabled due to Advanced Forwarding Mode*) |
+| **Advanced Forwarding** | OK on all 4 since 2026-12-02, after clearing a local override (see below): discovery *Completed* (HTTP 200), WifUpload disabled; active units 4 *ACTIVE* connections, passive units 0 (they follow the active role across a failover) | `debug dataplane pae show connections list active` (VM-Series: 4–8 *ACTIVE*), `show paed discovery-status` (*Completed*, HTTP 200), `show paed fqdns`, `show ctd-agent status security-client` (WifUpload *Disabled due to Advanced Forwarding Mode*) |
 | Rule for Advanced Forwarding over the management interface | in code (`fvp_enabled`): `pae-advanced-forwarding` | `show running security-policy` |
 | Outbound 443 to `cds.fvp.tpcloud.paloaltonetworks.com`, `storage.googleapis.com` | management egress is open | after enabling, check the threat log and `show paed fqdns` |
 | VP profile with FVP ticked, in the group on the rules | `best-practice-1` in `lab-threat-prevention`, no FVP block yet | `show config pushed-shared-policy` |
@@ -850,8 +850,10 @@ would overwrite the peer's local GP configuration. PANW warns of a short break i
 connection when switching. Afterwards: discovery *Completed* (HTTP 200), `show paed fqdns` lists
 the regional `pae` and `chs` FQDNs, WifUpload is *Disabled due to Advanced Forwarding Mode*, and
 the active units show 4 *ACTIVE* connections. The local value survives SCM pushes (checked after a
-push, 2026-12-03). The passive units show 0; no PANW document says whether that is expected, so
-check the newly active unit after a failover. By default the PAE connections leave through the **management
+push, 2026-12-03). The passive units show 0, and the connections follow the active role: in a
+forced failover in Region B (2026-12-05, `request high-availability state suspend` on the active
+unit) the newly active unit had 4 *ACTIVE* connections within 39 s and the suspended one dropped to
+0; the same after failing back. By default the PAE connections leave through the **management
 interface** from the reserved range `127.140.0.0/16`, which the rulebase evaluates, hence rule
 `pae-advanced-forwarding` (apps `paloalto-pae-discovery-service`, `paloalto-pae-service`,
 `paloalto-chs-service`, present in content 9174). A data-plane service route would be faster but
