@@ -4,7 +4,8 @@
 # Frontier Virtual Patching (path B, optional FVP module). Read-only.
 #
 # FVP is a checkbox in a Vulnerability Protection profile that neither the SCM API nor the scm
-# provider exposes, and the predefined best-practice profile is read-only with it off. So the
+# provider exposes, and the predefined best-practice profile is read-only (SCM pushes it with FVP
+# at alert for every severity: logged, never blocked). So the
 # profile is a CLONE OF best-practice MADE IN THE SCM UI (Security Services -> Vulnerability
 # Protection -> best-practice -> Clone), referenced by phase2-scm-config's
 # threat_vulnerability_profile (with fvp_enabled = true). Once the tenant's SCM release shows

@@ -1049,8 +1049,8 @@ FVP_REQS = [
 
 
 def _af(u):
-    """Enabled with ACTIVE connections is green. A passive unit showed 0 live; no PANW source says
-    whether that is expected, so it is shown as a note: neither green nor counted as missing."""
+    """Enabled with ACTIVE connections is green. A passive unit has 0: the connections follow the
+    active role (forced failover, 2026-12-05), so it is a note, neither green nor counted as missing."""
     if u["af"] != "enabled":
         return u["af"], None if u["af"] == "unknown" else False
     text = f"enabled, {u['af_conns']} active"

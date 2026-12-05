@@ -802,9 +802,12 @@ animates this (flows 10–12, scenario 7).
 
 **FVP is a checkbox in a Vulnerability Protection profile**: tab *Frontier Virtual Patching* →
 *Enable Pre-emptive Protections with Frontier Virtual Patching*, plus an action per severity
-(Critical/High/Medium; default `alert`, `reset-both` recommended). The predefined `best-practice`
-profile is read-only with the checkbox off, so `lab-threat-prevention` alone does **not** enable
-FVP. Firewalls without ATP Plus do not see the tab at all.
+(Critical/High/Medium; default `alert`, `reset-both` recommended). `alert` mirrors the session:
+the detection is logged and the traffic passes. PANW documents FVP as off in the *Default* and
+*Default Strict* profiles and does not say anything about `best-practice`; in this lab SCM pushes
+the predefined `best-practice` with FVP on and every severity at `alert` (seen on the units
+2026-12-05). It is read-only, so `lab-threat-prevention` with `best-practice` only **detects**;
+blocking needs a UI clone with `reset-both`. Firewalls without ATP Plus do not see the tab at all.
 
 #### Prerequisites and their state in the lab (read on all four units 2026-12-02)
 
@@ -814,11 +817,11 @@ FVP. Firewalls without ATP Plus do not see the tab at all.
 | Content 9157-10279 or later | OK (9174-10361) | `show system info` (app-version) |
 | **ATP Plus licence** (VM-Series: **VM Flex / Software NGFW credits only**; fixed VM licences cannot carry it) | OK on all 4 after the Flex deployment profile got ATP Plus and `request license fetch` (issued 2026-12-02; the old *Adv Threat Prevention* entry is still listed) | `request license info` must list *Advanced Threat Prevention Plus* (description *ATPPlus*) |
 | Device certificate | OK (valid) | `show device-certificate status` |
-| FVP tab in SCM's Vulnerability Protection profile | not visible in the lab tenant yet | the tab appears in a Vulnerability Protection profile |
+| FVP tab in SCM's Vulnerability Protection profile | visible, FVP ticked in `best-practice-1` (2026-12-05) | the tab appears in a Vulnerability Protection profile |
 | **Advanced Forwarding** | OK on all 4 since 2026-12-02, after clearing a local override (see below): discovery *Completed* (HTTP 200), WifUpload disabled; active units 4 *ACTIVE* connections, passive units 0 (they follow the active role across a failover) | `debug dataplane pae show connections list active` (VM-Series: 4–8 *ACTIVE*), `show paed discovery-status` (*Completed*, HTTP 200), `show paed fqdns`, `show ctd-agent status security-client` (WifUpload *Disabled due to Advanced Forwarding Mode*) |
 | Rule for Advanced Forwarding over the management interface | in code (`fvp_enabled`): `pae-advanced-forwarding` | `show running security-policy` |
 | Outbound 443 to `cds.fvp.tpcloud.paloaltonetworks.com`, `storage.googleapis.com` | management egress is open | after enabling, check the threat log and `show paed fqdns` |
-| VP profile with FVP ticked, in the group on the rules | `best-practice-1` in `lab-threat-prevention`, no FVP block yet | `show config pushed-shared-policy` |
+| VP profile with FVP ticked, in the group on the rules | `best-practice-1` in `lab-threat-prevention`, FVP on, all severities `reset-both` (pushed 2026-12-05) | `show config pushed-shared-policy`: `cloud-inline-avp yes` and `mica-engine-avp-enabled` entries |
 | Logs to Strata Logging Service | OK | Log Viewer shows the threat entries and the cloud report |
 
 The admin panel's FVP page reads every row above from each unit and shows how it is deployed.

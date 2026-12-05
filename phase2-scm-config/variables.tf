@@ -143,7 +143,7 @@ variable "threat_prevention" {
 }
 
 variable "threat_vulnerability_profile" {
-  description = "Vulnerability Protection profile in lab-threat-prevention. The predefined best-practice does NOT enable Frontier Virtual Patching (read-only, FVP off). For FVP set the name of a clone made in the SCM UI (Global scope) with the FVP checkbox ticked, e.g. best-practice-FVP; it must exist before apply."
+  description = "Vulnerability Protection profile in lab-threat-prevention. The predefined best-practice is read-only and, as SCM pushes it in this lab, has Frontier Virtual Patching at alert for every severity (mirror mode: logged, never blocked). To block, set the name of a clone made in the SCM UI (Global scope) with the FVP checkbox ticked, e.g. best-practice-FVP; it must exist before apply."
   type        = string
   default     = "best-practice"
 }

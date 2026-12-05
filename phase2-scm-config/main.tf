@@ -300,7 +300,9 @@ resource "scm_nat_rule" "inbound_app_dnat" {
 #
 # Frontier Virtual Patching is NOT enabled by this group as such. FVP is a checkbox in a
 # Vulnerability Protection profile ("Enable Pre-emptive Protections with Frontier Virtual
-# Patching"), and the predefined best-practice profile is read-only with it off. Per the FVP
+# Patching"). PANW documents only the Default and Default Strict profiles (FVP off there); in this
+# lab SCM pushes the predefined best-practice with FVP on but every severity at alert (seen on the
+# units 2026-12-05): mirror mode, logged, never blocked, and the profile is read-only. Per the FVP
 # solution guide, clone best-practice in the Global scope (e.g. best-practice-FVP), tick FVP, set
 # the zero-day actions, then point var.threat_vulnerability_profile at it. The checkbox is not in
 # the public SCM API or the scm provider, so that profile is made in the SCM UI. FVP also needs

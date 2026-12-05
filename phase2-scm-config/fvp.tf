@@ -9,8 +9,9 @@
 # ("Frontier Virtual Patching") for the licence, Advanced Forwarding and version prerequisites.
 #
 # What this file adds when fvp_enabled = true:
-#   * a guard: FVP cannot be on with the predefined best-practice profile (read-only, FVP off)
-#     or without the threat profile group at all;
+#   * a guard: not with the predefined best-practice profile (read-only; in this lab SCM pushes
+#     it with FVP at alert for every severity = mirror mode, logged but never blocked, while the
+#     demo expects a block) and not without the threat profile group at all;
 #   * rule panel-fvp-demo: the admin panel's FVP demo session (root panel_fvp_demo) from the
 #     panel subnets to the Spoke 1 server, inspected with lab-threat-prevention. Without it the
 #     session would hit deny-all (trust -> trust is not allowed by default).
@@ -39,7 +40,7 @@ resource "terraform_data" "fvp_guard" {
   lifecycle {
     precondition {
       condition     = var.threat_prevention && var.threat_vulnerability_profile != "best-practice"
-      error_message = "fvp_enabled needs threat_prevention = true and threat_vulnerability_profile set to a Vulnerability Protection profile with FVP ticked (made in the SCM UI). The predefined best-practice has FVP off and is read-only."
+      error_message = "fvp_enabled needs threat_prevention = true and threat_vulnerability_profile set to a Vulnerability Protection profile with FVP ticked (made in the SCM UI). The predefined best-practice is read-only and only alerts on FVP detections (mirror mode, nothing blocked); use a UI clone with reset-both."
     }
   }
 }
