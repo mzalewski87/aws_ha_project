@@ -7,15 +7,18 @@ exec > >(tee /var/log/panel-bootstrap.log) 2>&1
 dnf install -y python3-pip jq
 mkdir -p /opt/panel
 # app code revision: ${app_sha}
-APP=$(aws secretsmanager get-secret-value --region "${region}" --secret-id "${app_secret_id}" --query SecretString --output text)
-echo "$APP" | base64 -d | gunzip > /opt/panel/bundle.json
-for f in $(jq -r 'keys[]' /opt/panel/bundle.json); do
-  mkdir -p "/opt/panel/$(dirname "$f")"
-  jq -r --arg f "$f" '.[$f]' /opt/panel/bundle.json > "/opt/panel/$f"
+# The code travels in two secrets (Python, static files): one secret holds at most 64 KB.
+for SID in ${app_secret_ids}; do
+  APP=$(aws secretsmanager get-secret-value --region "${region}" --secret-id "$SID" --query SecretString --output text)
+  echo "$APP" | base64 -d | gunzip > /opt/panel/bundle.json
+  for f in $(jq -r 'keys[]' /opt/panel/bundle.json); do
+    mkdir -p "/opt/panel/$(dirname "$f")"
+    jq -r --arg f "$f" '.[$f]' /opt/panel/bundle.json > "/opt/panel/$f"
+  done
 done
 chmod -R a+rX /opt/panel
 python3 -m venv /opt/panel/venv
-/opt/panel/venv/bin/pip install --quiet "flask>=3.1,<3.2" "gunicorn>=23,<24" "requests>=2.32,<3" "ldap3>=2.9,<2.10" "pycryptodome>=3.20,<4" "boto3>=1.34,<2"  # pycryptodome: MD4 for NTLM (OpenSSL 3 dropped it)
+/opt/panel/venv/bin/pip install --quiet "flask>=3.1,<3.2" "gunicorn>=23,<24" "requests>=2.32,<3" "ldap3>=2.9,<2.10" "pycryptodome>=3.20,<4" "boto3>=1.34,<2" "reportlab>=4.2,<4.6"  # pycryptodome: MD4 for NTLM (OpenSSL 3 dropped it); reportlab: FVP PDF report
 
 SECRET=$(aws secretsmanager get-secret-value --region "${region}" --secret-id "${secret_id}" --query SecretString --output text)
 umask 077

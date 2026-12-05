@@ -100,6 +100,8 @@
       setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
     });
     box.appendChild(dlb);
+    box.appendChild(h('a', {'class': 'button', href: '/fvp/report/' + encodeURIComponent(r.id) + '/' +
+                            r.logs.indexOf(l) + '.pdf'}, 'Download PDF report'));
     box.appendChild(h('p', {'class': 'muted'}, 'The cloud report itself is in Strata Cloud Manager → Incidents & ' +
       'Alerts → Log Viewer → Network/Threat: open this entry (destination ' + l.dst + ', threat ID ' + (l.tid || '?') +
       ', session ' + (l.sessionid || '?') + ').'));

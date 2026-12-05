@@ -96,3 +96,4 @@ tr.pick:hover, tr.sel { background: var(--soft); }
 .fvp-chain .leg { opacity: 0; animation: appear .5s ease-out forwards; }
 @keyframes appear { to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .fvp-chain .leg { animation: none; opacity: 1; } }
+a.button { display: inline-block; margin-left: .5rem; padding: .3rem .8rem; border-radius: 6px; background: var(--info); color: #fff; text-decoration: none; }

@@ -905,11 +905,20 @@ threat log for that destination.
   content, licence, device certificate, Advanced Forwarding and its active connections, PAE
   discovery, the legacy WifUpload client, the pushed `pae-advanced-forwarding` and
   `panel-fvp-demo` rules, the profile group, its Vulnerability Protection profile and whether that
-  profile carries an FVP block) and how each requirement is deployed; "unknown" when the
-  read-only role may not run a check. Upload of the demo capture (.pcap/.pcapng) with an optional
-  expected threat id, *Send the demo session* (operators), and the runs with the matching
-  threat-log entries (action, rule, cloud report id). Runs share the failover lease, so a demo
-  never runs during a failover test.
+  profile carries FVP: SCM pushes it as `cloud-inline-avp yes` plus `mica-engine-avp-enabled`
+  with one action per severity, "Critical/High-Severity/Medium-Severity Zero-Day Exploits") and
+  how each requirement is deployed; "unknown" when the read-only role may not run a check. Upload
+  of the demo capture (.pcap/.pcapng) with an optional expected threat id, *Send the demo session*
+  (operators), and the runs with the matching threat-log entries. Clicking an entry opens the
+  event view: an animated attack chain (source, firewall rule, FVP cloud over Advanced
+  Forwarding, verdict, action), every log field, the cloud report id with a copy button, and two
+  downloads: the event as JSON and an A4 **PDF report** (`/fvp/report/<run>/<entry>.pdf`, built on
+  the panel host with reportlab; banner with the verdict, key tiles, the attack chain as a vector
+  drawing, all fields, the cloud report id and the run's steps). Runs share the failover lease, so
+  a demo never runs during a failover test.
+- The panel's code travels in two Secrets Manager secrets, `<prefix>-panel-app` (Python) and
+  `<prefix>-panel-static` (JS/CSS): a secret holds at most 64 KB, and a precondition stops the
+  apply if either bundle outgrows it.
 - MTU: EC2 hosts use jumbo frames (MSS ~8960) and the firewall interfaces have MTU 1500 without
   MSS clamping, so a server's large answer through the firewalls was dropped (seen live: HTTP to
   the Spoke 1 server from a panel host timed out with the default MSS and answered 200 with MSS

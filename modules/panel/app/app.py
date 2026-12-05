@@ -28,7 +28,7 @@ import threading
 import time
 
 import requests
-from flask import Flask, abort, jsonify, redirect, render_template_string, request, session, url_for
+from flask import Flask, Response, abort, jsonify, redirect, render_template_string, request, session, url_for
 from ldap3 import NTLM, Connection, Server
 from ldap3.core.exceptions import LDAPException
 from ldap3.utils.conv import escape_filter_chars
@@ -1205,6 +1205,24 @@ def fvp_status():
     if job is not None and job["status"] == "running":
         runs = [job] + [r for r in runs if r["id"] != job["id"]]
     return jsonify({"runs": runs})
+
+
+@app.get("/fvp/report/<run_id>/<int:idx>.pdf")
+def fvp_report_pdf(run_id, idx):
+    """PDF of one threat-log entry of one stored demo run (fvp_report, reportlab)."""
+    if not logged_in():
+        abort(401)
+    run = next((r for r in FVP_STORE.runs(50) if r.get("id") == run_id), None)
+    logs = (run or {}).get("logs") or []
+    if not 0 <= idx < len(logs):
+        abort(404)
+    import fvp_report  # reportlab is only needed here
+    pdf = fvp_report.build_pdf(run, logs[idx], f"{session['user']} ({session.get('role', '')})")
+    audit("fvp_report", run=run_id, entry=idx)
+    safe = "".join(c for c in f"{run_id}-{logs[idx].get('sessionid') or idx}" if c.isalnum() or c == "-")[:60]
+    name = f"fvp-event-{safe}.pdf"
+    return Response(pdf, mimetype="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
 
 
 @app.route("/fvp", methods=["GET", "POST"])

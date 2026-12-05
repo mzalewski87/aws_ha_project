@@ -138,7 +138,7 @@ resource "aws_iam_role_policy" "secret" {
     Statement = [{
       Effect   = "Allow"
       Action   = ["secretsmanager:GetSecretValue"]
-      Resource = [aws_secretsmanager_secret.panel.arn, aws_secretsmanager_secret.app.arn]
+      Resource = [aws_secretsmanager_secret.panel.arn, aws_secretsmanager_secret.app.arn, aws_secretsmanager_secret.app_static.arn]
     }]
   })
 }
@@ -239,12 +239,14 @@ locals {
 
   # The application code travels in a second secret, not in user_data: EC2 caps user_data at
   # 16 KB and the Python files alone exceed it. The host fetches it with its instance role.
-  # Every .py/.js/.css under app/ except the unit tests, gzipped (a secret holds at most 64 KB).
+  # Every .py/.js/.css under app/ except the unit tests, gzipped. A secret holds at most 64 KB, so
+  # the Python code and the static files (app/static/) travel in two secrets.
   app_files = {
     for f in fileset("${path.module}/app", "**") : f => file("${path.module}/app/${f}")
     if !startswith(basename(f), "test_") && length(regexall("\\.(py|js|css)$", f)) > 0
   }
-  app_bundle = base64gzip(jsonencode(local.app_files))
+  app_bundle        = base64gzip(jsonencode({ for f, c in local.app_files : f => c if !startswith(f, "static/") }))
+  app_static_bundle = base64gzip(jsonencode({ for f, c in local.app_files : f => c if startswith(f, "static/") }))
 }
 
 # Failover runs (progress + history), shared by both hosts.
@@ -272,6 +274,31 @@ resource "aws_secretsmanager_secret" "app" {
 resource "aws_secretsmanager_secret_version" "app" {
   secret_id     = aws_secretsmanager_secret.app.id
   secret_string = local.app_bundle
+
+  lifecycle {
+    precondition {
+      condition     = length(local.app_bundle) <= 65536
+      error_message = "The panel's Python bundle exceeds the 64 KB secret limit; split it further."
+    }
+  }
+}
+
+resource "aws_secretsmanager_secret" "app_static" {
+  name                    = "${var.name_prefix}-panel-static"
+  recovery_window_in_days = 0
+  tags                    = var.tags
+}
+
+resource "aws_secretsmanager_secret_version" "app_static" {
+  secret_id     = aws_secretsmanager_secret.app_static.id
+  secret_string = local.app_static_bundle
+
+  lifecycle {
+    precondition {
+      condition     = length(local.app_static_bundle) <= 65536
+      error_message = "The panel's static bundle exceeds the 64 KB secret limit; split it further."
+    }
+  }
 }
 
 resource "aws_instance" "panel" {
@@ -310,8 +337,8 @@ resource "aws_instance" "panel" {
     runs_table       = aws_dynamodb_table.runs.name
     operator_group   = var.operator_group
     gp_fqdn          = var.gp_portal_fqdn
-    app_secret_id    = aws_secretsmanager_secret.app.id
-    app_sha          = sha256(local.app_bundle) # new code => new user_data => the hosts are replaced
+    app_secret_ids   = "${aws_secretsmanager_secret.app.id} ${aws_secretsmanager_secret.app_static.id}"
+    app_sha          = sha256("${local.app_bundle}${local.app_static_bundle}") # new code => new user_data => the hosts are replaced
   })
   user_data_replace_on_change = true
 
@@ -324,7 +351,7 @@ resource "aws_instance" "panel" {
 
   tags = merge(var.tags, { Name = "${var.name_prefix}-panel-${count.index + 1}" })
 
-  depends_on = [aws_secretsmanager_secret_version.panel, aws_secretsmanager_secret_version.app]
+  depends_on = [aws_secretsmanager_secret_version.panel, aws_secretsmanager_secret_version.app, aws_secretsmanager_secret_version.app_static]
 }
 
 # --- ALB --------------------------------------------------------------------
