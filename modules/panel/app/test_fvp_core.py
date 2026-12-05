@@ -263,11 +263,16 @@ class Readiness(unittest.TestCase):
         self.assertEqual(f.policy_info(self.POLICY % ""),
                          {"demo_rule": True, "pae_rule": False, "group": "lab-threat-prevention",
                           "profile": "best-practice-1", "fvp": "not in the profile"})
-        on = self.POLICY % "<frontier-virtual-patching><enable>yes</enable></frontier-virtual-patching>"
+        avp = ('<mica-engine-avp-enabled><entry name="Critical Zero-Day Exploits"><inline-policy-action>reset-both'
+               '</inline-policy-action></entry><entry name="High-Severity Zero-Day Exploits"><inline-policy-action>'
+               'alert</inline-policy-action></entry></mica-engine-avp-enabled>')
+        on = self.POLICY % (avp + "<cloud-inline-avp>yes</cloud-inline-avp>")
         on = on.replace('<entry name="gp-users', '<entry name="pae-advanced-forwarding"/><entry name="gp-users')
         r = f.policy_info(on)
-        self.assertEqual((r["fvp"], r["pae_rule"]), ("enabled", True))
-        self.assertEqual(f.policy_info(self.POLICY % "<fvp><enable>no</enable></fvp>")["fvp"], "present, not enabled")
+        self.assertEqual((r["fvp"], r["pae_rule"]), ("enabled (Critical reset-both, High alert)", True))
+        self.assertEqual(f.policy_info(self.POLICY % "<cloud-inline-avp>no</cloud-inline-avp>")["fvp"],
+                         "present, not enabled")
+        self.assertEqual(f.policy_info(self.POLICY % avp)["fvp"], "present, not enabled")
         none = f.policy_info("<response><result><policy/></result></response>")
         self.assertEqual((none["demo_rule"], none["profile"], none["fvp"]), (False, "", ""))
 

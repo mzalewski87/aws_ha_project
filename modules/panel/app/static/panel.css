@@ -78,3 +78,21 @@ table.hist td, table.hist th { padding: .3rem .5rem; }
 .diagram .packet.allow { fill: var(--live); }
 .diagram .packet.deny { fill: var(--bad); }
 .diagram .cross { stroke: var(--bad); stroke-width: 6; stroke-linecap: round; }
+
+/* ---- FVP event view ---- */
+.scroll { overflow-x: auto; }
+td.mono, dd.mono { font: 12px ui-monospace, monospace; word-break: break-all; }
+button.mini { font-size: .75em; padding: .1rem .4rem; margin-left: .3rem; }
+tr.pick { cursor: pointer; }
+tr.pick:hover, tr.sel { background: var(--soft); }
+.event { border-top: 1px solid var(--line); margin-top: .8rem; padding-top: .4rem; }
+.kv { display: grid; grid-template-columns: max-content 1fr; gap: .25rem 1rem; font-size: .9em; }
+.kv dt { color: var(--muted); }
+.kv dd { margin: 0; }
+.fvp-chain text.b { font-weight: 600; }
+.fvp-chain text.bad { fill: var(--bad); font-weight: 600; }
+.fvp-chain text.x { fill: var(--bad); font-size: 26px; font-weight: 700; }
+.fvp-chain .dim { opacity: .45; }
+.fvp-chain .leg { opacity: 0; animation: appear .5s ease-out forwards; }
+@keyframes appear { to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .fvp-chain .leg { animation: none; opacity: 1; } }

@@ -250,8 +250,9 @@ def parse_log_job(xml_text):
     return m.group(1)
 
 
-_SHOW = ("receive_time", "src", "dst", "dport", "app", "rule", "action", "threatid", "tid",
-         "severity", "subtype", "direction", "category", "thr_category")
+_SHOW = ("receive_time", "time_generated", "src", "dst", "sport", "dport", "app", "rule", "action",
+         "threatid", "tid", "severity", "subtype", "direction", "category", "thr_category", "misc",
+         "sessionid", "device_name", "from", "to", "proto")
 
 
 def parse_log_entries(xml_text):
@@ -397,11 +398,24 @@ def policy_info(xml_text):
         out["profile"] = vp[0] if vp else ""
     prof = _entry(root, "vulnerability", out["profile"]) if out["profile"] else None
     if prof is not None:
-        # The tag name is not documented; anything FVP-like in the profile counts.
-        hits = [e for e in prof.iter() if re.search(r"fvp|frontier|virtual-patch", e.tag, re.I)]
-        on = any((x.text or "").strip().lower() == "yes" for h in hits for x in h.iter())
-        out["fvp"] = "enabled" if on else ("present, not enabled" if hits else "not in the profile")
+        out["fvp"] = fvp_state(prof)
     return out
+
+
+def fvp_state(prof):
+    """FVP as SCM pushes it into a Vulnerability Protection profile (read on the units 2026-12-05,
+    after ticking FVP in the SCM UI): <cloud-inline-avp>yes</cloud-inline-avp> plus
+    <mica-engine-avp-enabled> with one entry per severity ("Critical Zero-Day Exploits", ...) and
+    its <inline-policy-action>. Returns 'enabled (Critical reset-both, ...)', 'present, not
+    enabled' or 'not in the profile'."""
+    flag = prof.find("cloud-inline-avp")
+    acts = [((e.get("name") or "").split()[0].split("-")[0], (e.findtext("inline-policy-action") or "?").strip())
+            for e in prof.findall("mica-engine-avp-enabled/entry")]
+    if flag is None and not acts:
+        return "not in the profile"
+    if flag is None or (flag.text or "").strip().lower() != "yes":
+        return "present, not enabled"
+    return "enabled" + (" (" + ", ".join(f"{n} {a}" for n, a in acts) + ")" if acts else "")
 
 
 # MSS of the demo session. The panel hosts (like every EC2 instance) use jumbo frames and would

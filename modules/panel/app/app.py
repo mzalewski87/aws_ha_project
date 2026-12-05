@@ -1044,7 +1044,7 @@ FVP_REQS = [
      lambda u: _pol(u, lambda p: (p["profile"] or "-", bool(p["profile"]) and p["profile"] != "best-practice"))),
     ("FVP in that profile", "enabled (reset-both recommended)",
      "SCM UI: profile > Frontier Virtual Patching tab (the tab needs ATP Plus on the units)",
-     lambda u: _pol(u, lambda p: (p["fvp"] or "-", p["fvp"] == "enabled"))),
+     lambda u: _pol(u, lambda p: (p["fvp"] or "-", p["fvp"].startswith("enabled")))),
 ]
 
 
@@ -1277,7 +1277,7 @@ else 'Not ready: ' ~ ready.missing ~ ' requirement(s) not met (red) or not reada
 {% for q in ready.reqs %}<tr><td>{{ q.label }}<td class=muted>{{ q.need }}{% for c in q.cells %}<td class="{{ c.cls }}">{{ c.text }}{% endfor %}<td class=muted>{{ q.how }}</tr>{% endfor %}
 {% for u in ready.units if u.error %}<tr><td colspan=9 class=err>{{ u.unit }} ({{ u.ip }}): {{ u.error }}</tr>{% endfor %}</table>
 <p class=muted>Columns per unit = what the firewall reports right now (read-only commands, refreshed every minute).
-Not readable from a firewall: the tenant's Strata Cloud Manager release that shows the FVP tab. Outbound HTTPS to
+The FVP row reads the Vulnerability Protection profile as SCM pushed it to the unit. Outbound HTTPS to
 cds.fvp.tpcloud.paloaltonetworks.com and storage.googleapis.com is needed once FVP is on.</p></div>
 <div class=card><h2>Demo capture</h2>
 {% if pcap %}<p>Stored: <code>{{ pcap.name }}</code>, {{ pcap.size }} bytes, sha256 <code>{{ pcap.sha256[:16] }}</code>…,
