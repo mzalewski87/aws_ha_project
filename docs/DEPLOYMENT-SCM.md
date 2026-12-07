@@ -998,7 +998,11 @@ threat log for that destination.
   after the reboot nothing resolves and the SSM agent hibernates (`TargetNotConnected`). Shell: the panel's Shell tab (with `panel_web_shell`) or
   `aws ssm start-session --target <root output tools_host.instance_id>`. Scans leave through the
   NAT gateway, so against `https://web1-4.<zone>` they arrive at the firewalls like any internet
-  client. Scan only the lab's own targets.
+  client: **in the firewall logs the source is the mgmt NAT gateway's public address**, not the
+  host's private one. Private targets go over the TGW through the firewalls: routes to Spoke 1,
+  Spoke 2 and the web spoke, and phase2 `tools_enabled = true` adds rule `tools-to-lab-targets`
+  (host subnet -> Spoke 1 + web spoke, any port, threat profile group, logged; `tools_targets`);
+  anything else, e.g. the DC, is dropped and logged by deny-all. Scan only the lab's own targets.
 - **Logs that outlive the hosts.** Every audit record also goes to CloudWatch Logs
   `/panel/<prefix>/audit` (the app ships it from a background thread; one stream per host and
   start), and with the shell every session's full transcript streams to

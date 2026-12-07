@@ -44,3 +44,6 @@ scm_client_id = "<service-account>@<tsg>.iam.panserviceaccount.com"
 # saas_google_allowed_domains = []        # Workspace domain(s)
 # saas_anthropic_org_ids      = []
 # saas_chatgpt_workspace_ids  = []
+
+# --- Kali tools host (root enable_tools_host): rule tools-to-lab-targets ---
+# tools_enabled = true

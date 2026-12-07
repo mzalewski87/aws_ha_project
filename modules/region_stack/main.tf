@@ -228,6 +228,17 @@ module "transit_gateway" {
     # firewalls inspect the demo session (rule panel-fvp-demo in phase2-scm-config).
     { for k, rt in module.vpc_mgmt.route_table_ids : "mgmt-panel-s1-${k}" => { route_table_id = rt, destination_cidr_block = local.s1 }
     if local.create_panel && var.panel_fvp_demo && startswith(k, "panel-") },
+    # Kali tools host -> lab targets (Spoke 1, Spoke 2, web spoke) over the TGW. The mgmt attachment
+    # uses the spoke TGW route table, so these sessions hairpin through the security attachment and
+    # the firewalls inspect and log them (rule tools-to-lab-targets in phase2-scm-config; anything
+    # else from the host hits deny-all, which logs too). Without these routes private targets went
+    # to the NAT gateway and never reached the firewalls.
+    { for k, rt in module.vpc_mgmt.route_table_ids : "mgmt-tools-s1-${k}" => { route_table_id = rt, destination_cidr_block = local.s1 }
+    if var.create_tools_host && startswith(k, "tools-") },
+    { for k, rt in module.vpc_mgmt.route_table_ids : "mgmt-tools-s2-${k}" => { route_table_id = rt, destination_cidr_block = local.s2 }
+    if var.create_tools_host && startswith(k, "tools-") },
+    { for k, rt in module.vpc_mgmt.route_table_ids : "mgmt-tools-web-${k}" => { route_table_id = rt, destination_cidr_block = local.wt }
+    if var.create_tools_host && var.create_web_targets && startswith(k, "tools-") },
     { for k, rt in module.vpc_security.route_table_ids : "sec-${k}" => { route_table_id = rt, destination_cidr_block = local.mg }
     if startswith(k, "mgmt-") },
     { for k, rt in module.vpc_security.route_table_ids : "sec-spoke2-${k}" => { route_table_id = rt, destination_cidr_block = local.s2 }
