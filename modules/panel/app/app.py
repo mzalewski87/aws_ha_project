@@ -36,6 +36,7 @@ from ldap3.utils.conv import escape_filter_chars
 import failover_core as fo
 import fvp_core as fv
 import panel_core as core
+import threatvault as tv
 
 CFG = {
     # {"units": {"fw1": {"ip", "id", "untrust_eni", "trust_eni"}, ...}, "eip_allocation_id", "public_ip"}
@@ -956,6 +957,7 @@ class FvpStore:
 
     PCAP = "fvp-pcap"
     PREFIX = "fvp-run#"
+    ATP = "fvp-atp#"
 
     def __init__(self, table):
         self.table = table
@@ -977,6 +979,20 @@ class FvpStore:
             return self._mem.get(self.PCAP)
         it = aws_client("dynamodb").get_item(TableName=self.table, Key={"id": {"S": self.PCAP}}).get("Item")
         return json.loads(it["fvp"]["S"]) if it and "fvp" in it else None
+
+    def get_atp(self, rid):
+        """A Threat Vault report fetched before (cached: the API has a daily quota)."""
+        key = self.ATP + rid
+        if not self.table:
+            return self._mem.get(key)
+        it = aws_client("dynamodb").get_item(TableName=self.table, Key={"id": {"S": key}}).get("Item")
+        return json.loads(it["fvp"]["S"]) if it and "fvp" in it else None
+
+    def put_atp(self, rid, doc):
+        try:
+            self._put(self.ATP + rid, doc)
+        except Exception as exc:  # DynamoDB items stop at 400 KB; the report is still shown once
+            print(json.dumps({"event": "store_error", "error": str(exc)[:200]}), flush=True)
 
     def put_run(self, doc):
         try:
@@ -1008,6 +1024,66 @@ class FvpStore:
 
 
 FVP_STORE = FvpStore(CFG["runs_table"])
+_tv_key = {"ts": 0.0, "key": "", "state": "not set"}
+
+
+def threat_vault_key():
+    """(key, state) for the Threat Vault API. The key lives only in the Secrets Manager secret
+    named in the topology parameter (fvp.tv_secret, created empty by Terraform and filled with
+    scripts/panel-threatvault-key.sh), re-read at most every 5 minutes."""
+    sid = (CFG.get("fvp") or {}).get("tv_secret", "")
+    if not sid:
+        return "", "not configured"
+    if time.time() - _tv_key["ts"] < 300:
+        return _tv_key["key"], _tv_key["state"]
+    key, state = "", "not set"
+    try:
+        key = (aws_client("secretsmanager").get_secret_value(SecretId=sid).get("SecretString") or "").strip()
+        state = "set" if key else "not set"
+    except Exception as exc:  # ResourceNotFound = created but no value yet
+        state = "not set" if "ResourceNotFound" in type(exc).__name__ + str(exc) else "unreadable"
+        if state == "unreadable":
+            print(json.dumps({"event": "tv_key_error", "error": type(exc).__name__}), flush=True)
+    _tv_key.update(ts=time.time(), key=key, state=state)
+    return key, state
+
+
+def fvp_entry(run_id, idx):
+    """(run, log entry) of a stored demo run, or abort 404."""
+    run = next((r for r in FVP_STORE.runs(50) if r.get("id") == run_id), None)
+    logs = (run or {}).get("logs") or []
+    if not 0 <= idx < len(logs):
+        abort(404)
+    return run, logs[idx]
+
+
+def atp_report(entry, refresh=False):
+    """{status, message, report, summary, quota, fetched, cached} for the entry's Cloud Report ID.
+    status: ok | pending (Threat Vault has nothing yet) | no-id | no-key | error."""
+    rid = tv.cloud_report_id(entry)
+    if not rid:
+        return {"status": "no-id", "message": "This log entry has no Cloud Report ID."}
+    if not refresh:
+        try:
+            hit = FVP_STORE.get_atp(rid)
+        except Exception:
+            hit = None
+        if hit and hit.get("report"):
+            return {**hit, "status": "ok", "cached": True, "summary": tv.summarize(hit["report"])}
+    key, state = threat_vault_key()
+    if not key:
+        return {"status": "no-key", "report_id": rid,
+                "message": f"Threat Vault API key {state}: scripts/panel-threatvault-key.sh puts it in the panel's secret."}
+    try:
+        report, quota = tv.fetch_report(key, rid, requests)
+    except tv.TVError as exc:
+        return {"status": "error", "report_id": rid, "message": str(exc)}
+    if not report:
+        return {"status": "pending", "report_id": rid, "quota": quota,
+                "message": "Threat Vault has no report for this id yet (it can take a few minutes)."}
+    doc = {"report_id": rid, "report": report, "fetched": time.time(), "quota": quota, "started": time.time()}
+    FVP_STORE.put_atp(rid, doc)
+    return {**doc, "status": "ok", "cached": False, "summary": tv.summarize(report)}
 FVP = {"job": None}
 _fvp_ready = {"ts": 0.0, "data": None}
 
@@ -1212,17 +1288,73 @@ def fvp_report_pdf(run_id, idx):
     """PDF of one threat-log entry of one stored demo run (fvp_report, reportlab)."""
     if not logged_in():
         abort(401)
-    run = next((r for r in FVP_STORE.runs(50) if r.get("id") == run_id), None)
-    logs = (run or {}).get("logs") or []
-    if not 0 <= idx < len(logs):
-        abort(404)
+    run, entry = fvp_entry(run_id, idx)
+    atp = atp_report(entry)
     import fvp_report  # reportlab is only needed here
-    pdf = fvp_report.build_pdf(run, logs[idx], f"{session['user']} ({session.get('role', '')})")
-    audit("fvp_report", run=run_id, entry=idx)
-    safe = "".join(c for c in f"{run_id}-{logs[idx].get('sessionid') or idx}" if c.isalnum() or c == "-")[:60]
-    name = f"fvp-event-{safe}.pdf"
-    return Response(pdf, mimetype="application/pdf",
-                    headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
+    pdf = fvp_report.build_pdf(run, entry, f"{session['user']} ({session.get('role', '')})", atp=atp)
+    audit("fvp_report", run=run_id, entry=idx, atp=atp["status"])
+    return Response(pdf, mimetype="application/pdf", headers={
+        "Content-Disposition": f'attachment; filename="{_fname(run_id, entry, idx, "pdf")}"', "Cache-Control": "no-store"})
+
+
+def _fname(run_id, entry, idx, ext, kind="event"):
+    safe = "".join(c for c in f"{run_id}-{entry.get('sessionid') or idx}" if c.isalnum() or c == "-")[:60]
+    return f"fvp-{kind}-{safe}.{ext}"
+
+
+@app.get("/fvp/atp/<run_id>/<int:idx>")
+def fvp_atp(run_id, idx):
+    """The Threat Vault cloud report of one entry, normalised (cached after the first success).
+    ?refresh=1 asks Threat Vault again (operators only: it spends the organisation's quota)."""
+    if not logged_in():
+        abort(401)
+    _, entry = fvp_entry(run_id, idx)
+    refresh = request.args.get("refresh") == "1" and session.get("role") == "operator"
+    out = atp_report(entry, refresh=refresh)
+    if out["status"] == "ok" and not out.get("cached"):
+        audit("fvp_atp_fetch", run=run_id, entry=idx)
+    return jsonify({k: out.get(k) for k in ("status", "message", "report_id", "summary", "quota", "fetched", "cached")})
+
+
+@app.get("/fvp/atp/<run_id>/<int:idx>.json")
+def fvp_atp_json(run_id, idx):
+    """The raw Threat Vault report as a file (only once it was fetched)."""
+    if not logged_in():
+        abort(401)
+    _, entry = fvp_entry(run_id, idx)
+    out = atp_report(entry)
+    if out["status"] != "ok":
+        abort(404)
+    body = json.dumps(out["report"], indent=2, sort_keys=True)
+    return Response(body, mimetype="application/json", headers={
+        "Content-Disposition": f'attachment; filename="{_fname(run_id, entry, idx, "json", "atp-report")}"',
+        "Cache-Control": "no-store"})
+
+
+@app.get("/fvp/atp/<run_id>/<int:idx>.pcap")
+def fvp_atp_pcap(run_id, idx):
+    """The packet capture Threat Vault keeps for the report. Operators only: it carries the
+    exploit traffic itself."""
+    if not logged_in():
+        abort(401)
+    if session.get("role") != "operator":
+        audit("fvp_denied", action="atp_pcap")
+        abort(403)
+    _, entry = fvp_entry(run_id, idx)
+    rid = tv.cloud_report_id(entry)
+    key, _ = threat_vault_key()
+    if not rid or not key:
+        abort(404)
+    try:
+        data, _ = tv.fetch_pcap(key, rid, requests)
+    except tv.TVError as exc:
+        return Response(str(exc), status=502, mimetype="text/plain")
+    if not data:
+        abort(404)
+    audit("fvp_atp_pcap", run=run_id, entry=idx, size=len(data))
+    return Response(data, mimetype="application/vnd.tcpdump.pcap", headers={
+        "Content-Disposition": f'attachment; filename="{_fname(run_id, entry, idx, "pcap", "atp-sample")}"',
+        "Cache-Control": "no-store"})
 
 
 @app.route("/fvp", methods=["GET", "POST"])
@@ -1287,7 +1419,7 @@ def fvp():
     except Exception:
         pcap = None
     host, port = fvp_target()
-    meta = {"operator": operator, "target": f"{host}:{port}"}
+    meta = {"operator": operator, "target": f"{host}:{port}", "tv": threat_vault_key()[1]}
     return page("""<div class=card><h2>Frontier Virtual Patching: what is required, loaded and deployed</h2>
 <p class="{{ 'ok' if ready.ready else 'err' }}"><b>{{ 'Ready: every requirement is met on every unit.' if ready.ready
 else 'Not ready: ' ~ ready.missing ~ ' requirement(s) not met (red) or not readable (no colour).' }}</b></p>
@@ -1312,7 +1444,11 @@ threat log for that destination.</p>
 {% if meta.operator %}<form method=post><input type=hidden name=csrf value="{{ csrf }}"><button name=action value=run>Send the demo session</button></form>
 {% else %}<p class=err>Your account is not an operator, so the demo cannot be started.</p>{% endif %}
 {% if message %}<p><b>{{ message }}</b></p>{% endif %}</div>
-<div class=card><h2>Runs</h2><div id=fvp-runs><p class=muted>Loading</p></div></div>
+<div class=card><h2>Runs</h2>
+<p class=muted>Cloud analysis reports come from the Threat Vault API (the firewall only logs the Cloud Report ID):
+API key {{ meta.tv }}.{% if meta.tv != 'set' %} Put the organisation's Threat Vault key in the panel's secret with
+<code>scripts/panel-threatvault-key.sh</code>.{% endif %}</p>
+<div id=fvp-runs><p class=muted>Loading</p></div></div>
 <script type=application/json id=fvp-data>{{ meta|tojson }}</script>
 <script src="{{ url_for('static', filename='fvp.js') }}"></script>""", ready=fvp_readiness(), pcap=pcap, meta=meta, message=message)
 

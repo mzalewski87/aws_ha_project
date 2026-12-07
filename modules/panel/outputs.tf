@@ -19,3 +19,8 @@ output "alb_arn" {
   description = "Panel ALB ARN (the WAF web ACL is attached to it)."
   value       = aws_lb.this.arn
 }
+
+output "threatvault_secret" {
+  description = "Secrets Manager secret (name) for the Threat Vault API key of the FVP cloud reports; null without the FVP demo."
+  value       = one(aws_secretsmanager_secret.threatvault[*].name)
+}

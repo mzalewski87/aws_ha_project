@@ -34,13 +34,14 @@ class Report(unittest.TestCase):
         import fvp_report
         self.r = fvp_report
 
-    def text(self, run, entry):
-        pdf = self.r.build_pdf(run, entry, "tester (operator)", now=STARTED + 61, compress=False)
+    def text(self, run, entry, atp=None):
+        pdf = self.r.build_pdf(run, entry, "tester (operator)", now=STARTED + 61, compress=False, atp=atp)
         self.assertTrue(pdf.startswith(b"%PDF-"))
         self.assertTrue(pdf.rstrip().endswith(b"%%EOF"))
         # The page stream splits strings into several Tj operands and escapes non-ASCII as octal.
         t = re.sub(r"\)\s*Tj\s*\(", "", pdf.decode("latin-1"))
-        return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), t)
+        t = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), t)
+        return t.replace("\\(", "(").replace("\\)", ")")
 
     def test_blocked_event(self):
         t = self.text(RUN, ENTRY)
@@ -59,6 +60,21 @@ class Report(unittest.TestCase):
         self.assertIn("na\xefve ? exploit", t)   # Latin-1 kept, the arrow is replaced
         self.assertIn("No cloud report id", t)
         self.assertIn("Run started ? by", t)
+
+    def test_cloud_section_with_threat_vault_report(self):
+        import threatvault
+        from test_threatvault import EXAMPLE
+        t = self.text(RUN, ENTRY, atp={"status": "ok", "summary": threatvault.summarize(EXAMPLE)})
+        for s in ("Cloud analysis (Threat Vault)", "example-http", "Malware families", "91 %",
+                  "T1190 Exploit Public-Facing Application", "CVE-2026-0001", "PA-VM", "10.11.30.55:40312"):
+            self.assertIn(s, t)
+        self.assertNotIn("000000000000001", t)   # the serial stays out of the PDF
+
+    def test_cloud_section_without_report_says_why(self):
+        t = self.text(RUN, ENTRY)
+        self.assertIn("only available from the Threat Vault API", t)
+        pdf = self.r.build_pdf(RUN, ENTRY, now=STARTED, compress=False, atp={"status": "pending", "message": "not yet"})
+        self.assertIn(b"not yet", pdf)
 
     def test_latin1_and_blocked_helpers(self):
         self.assertEqual(self.r.latin1(None), "")
@@ -80,6 +96,11 @@ class Route(unittest.TestCase):
         cls.A = A
         A.FVP_STORE.put_run(dict(RUN, logs=[ENTRY]))
 
+    def setUp(self):
+        # every test starts without a stored Threat Vault report
+        for k in [k for k in self.A.FVP_STORE._mem if k.startswith(self.A.FVP_STORE.ATP)]:
+            del self.A.FVP_STORE._mem[k]
+
     def client(self, login=True):
         c = self.A.app.test_client()
         if login:
@@ -96,6 +117,45 @@ class Route(unittest.TestCase):
         self.assertEqual(r.mimetype, "application/pdf")
         self.assertTrue(r.data.startswith(b"%PDF-"))
         self.assertIn('filename="fvp-event-1764930039-fvp-1070.pdf"', r.headers["Content-Disposition"])
+
+    def test_atp_without_key(self):
+        r = self.get(f"/fvp/atp/{RUN['id']}/0")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.get_json()["status"], "no-key")
+        self.assertEqual(self.get(f"/fvp/atp/{RUN['id']}/0.json").status_code, 404)
+        self.assertEqual(self.get(f"/fvp/atp/{RUN['id']}/0", login=False).status_code, 401)
+
+    def test_atp_fetched_once_then_cached(self):
+        from unittest import mock
+        from test_threatvault import EXAMPLE
+        A = self.A
+        calls = []
+
+        def fake(key, rid, http):
+            calls.append(rid)
+            return EXAMPLE, {"day_left": 10}
+        with mock.patch.object(A, "threat_vault_key", return_value=("k", "set")), \
+                mock.patch.object(A.tv, "fetch_report", side_effect=fake):
+            first = self.get(f"/fvp/atp/{RUN['id']}/0").get_json()
+            second = self.get(f"/fvp/atp/{RUN['id']}/0").get_json()
+            raw = self.get(f"/fvp/atp/{RUN['id']}/0.json")
+            pdf = self.get(f"/fvp/report/{RUN['id']}/0.pdf")
+        self.assertEqual((first["status"], first["cached"]), ("ok", False))
+        self.assertEqual((second["status"], second["cached"]), ("ok", True))
+        self.assertEqual(calls, ["ab" * 32])
+        self.assertEqual(first["summary"]["transactions"][0]["services"][0]["name"], "example-http")
+        self.assertNotIn("report", first)                       # the UI gets the summary, the file the raw JSON
+        self.assertEqual(raw.status_code, 200)
+        self.assertIn('filename="fvp-atp-report-1764930039-fvp-1070.json"', raw.headers["Content-Disposition"])
+        self.assertEqual(json.loads(raw.data)["report_id"], "ab" * 32)
+        self.assertEqual(pdf.status_code, 200)
+
+    def test_atp_pcap_operators_only(self):
+        c = self.A.app.test_client()
+        with c.session_transaction(base_url="https://panel.local") as s:
+            s.update(user="v", role="viewer", login_at=time.time(), started=time.time(), csrf="t")
+        self.assertEqual(c.get(f"/fvp/atp/{RUN['id']}/0.pcap", base_url="https://panel.local").status_code, 403)
+        self.assertEqual(self.get(f"/fvp/atp/{RUN['id']}/0.pcap").status_code, 404)   # operator, but no key
 
     def test_needs_login_and_valid_entry(self):
         self.assertEqual(self.get(f"/fvp/report/{RUN['id']}/0.pdf", login=False).status_code, 401)

@@ -97,3 +97,17 @@ tr.pick:hover, tr.sel { background: var(--soft); }
 @keyframes appear { to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .fvp-chain .leg { animation: none; opacity: 1; } }
 a.button { display: inline-block; margin-left: .5rem; padding: .3rem .8rem; border-radius: 6px; background: var(--info); color: #fff; text-decoration: none; }
+
+/* ---- FVP cloud analysis report (Threat Vault) ---- */
+.atp { border: 1px solid var(--line); border-radius: 8px; padding: .4rem .9rem .6rem; margin-top: .8rem; background: var(--card); }
+.atp h4 { margin: .3rem 0 .4rem; }
+.atp h5 { margin: .8rem 0 .3rem; color: var(--muted); font-size: .85em; text-transform: uppercase; letter-spacing: .04em; }
+.atp .tx { border-top: 1px dashed var(--line); margin-top: .6rem; padding-top: .3rem; }
+.atp .svc { border-left: 4px solid var(--bad); background: var(--bad-soft); border-radius: 0 6px 6px 0; padding: .3rem .7rem; margin: .4rem 0; }
+.chips { display: flex; flex-wrap: wrap; gap: .35rem; }
+.chip { display: inline-block; padding: .1rem .55rem; border-radius: 999px; border: 1px solid var(--line); font-size: .85em; margin-right: .3rem; }
+.chip.svc-name { font-weight: 600; border-color: var(--bad); color: var(--bad); background: var(--card); }
+a.chip.mitre { border-color: var(--info); color: var(--info); text-decoration: none; background: var(--info-soft); }
+.fams .fam { display: grid; grid-template-columns: minmax(8rem, 14rem) 1fr 3.5rem; gap: .6rem; align-items: center; font-size: .9em; }
+.fams .bar { margin: .25rem 0; }
+.fams .fam b { text-align: right; }

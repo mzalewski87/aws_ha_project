@@ -38,6 +38,9 @@
                 ['misc', 'URL / file'], ['from', 'From zone'], ['to', 'To zone'], ['proto', 'Protocol'],
                 ['sessionid', 'Session ID'], ['device_name', 'Firewall']];
   var open = {};  // run id -> index of the log entry shown in the event view
+  var META = {};
+  try { META = JSON.parse($('fvp-data').textContent) || {}; } catch (e) { META = {}; }
+  var atp = {};   // "run id|index" -> answer of /fvp/atp (kept for the page's lifetime)
 
   // Attack chain: the panel host sends the exploit, the firewall's pre-filter matches, the session
   // goes to the FVP cloud over Advanced Forwarding, the verdict comes back and the action is applied.
@@ -102,10 +105,183 @@
     box.appendChild(dlb);
     box.appendChild(h('a', {'class': 'button', href: '/fvp/report/' + encodeURIComponent(r.id) + '/' +
                             r.logs.indexOf(l) + '.pdf'}, 'Download PDF report'));
-    box.appendChild(h('p', {'class': 'muted'}, 'The cloud report itself is in Strata Cloud Manager → Incidents & ' +
-      'Alerts → Log Viewer → Network/Threat: open this entry (destination ' + l.dst + ', threat ID ' + (l.tid || '?') +
-      ', session ' + (l.sessionid || '?') + ').'));
+    box.appendChild(cloudBox(r, r.logs.indexOf(l), l));
     return box;
+  }
+
+  // ---- Cloud analysis report (Threat Vault API) ----
+  function base(r, i) { return '/fvp/atp/' + encodeURIComponent(r.id) + '/' + i; }
+  function boxId(r, i) { return 'atp-' + (r.id + '-' + i).replace(/[^A-Za-z0-9-]/g, ''); }
+
+  function cloudBox(r, i, l) {
+    var el = h('div', {'class': 'atp', id: boxId(r, i)});
+    var k = r.id + '|' + i;
+    if (!reportIds(l).length) {
+      fill(el, r, i, {status: 'no-id', message: 'This log entry has no Cloud Report ID.'});
+    } else if (atp[k]) {
+      fill(el, r, i, atp[k]);
+    } else {
+      load(r, i, false, el);
+    }
+    return el;
+  }
+
+  function load(r, i, refresh, el) {
+    var k = r.id + '|' + i;
+    atp[k] = {status: 'loading'};
+    fill(el, r, i, atp[k]);
+    fetch(base(r, i) + (refresh ? '?refresh=1' : ''), {credentials: 'same-origin'}).then(function (x) {
+      if (!x.ok) throw new Error('HTTP ' + x.status);
+      return x.json();
+    }).then(function (d) { atp[k] = d; }).catch(function (e) {
+      atp[k] = {status: 'error', message: 'The panel could not ask for the report (' + e.message + ').'};
+    }).then(function () {
+      var cur = document.getElementById(boxId(r, i));  // the view may have been redrawn meanwhile
+      if (cur) fill(cur, r, i, atp[k]);
+    });
+  }
+
+  function kvList(obj, labels) {
+    var dl = h('dl', {'class': 'kv'});
+    labels.forEach(function (p) {
+      if (!obj || !obj[p[0]]) return;
+      dl.appendChild(h('dt', {}, p[1]));
+      dl.appendChild(h('dd', {'class': p[2] ? 'mono' : ''}, obj[p[0]]));
+    });
+    return dl;
+  }
+
+  function famBars(fams) {
+    var wrap = h('div', {'class': 'fams'});
+    fams.forEach(function (f) {
+      var pct = f.confidence === null || f.confidence === undefined ? null :
+        Math.round((f.confidence <= 1 ? f.confidence * 100 : f.confidence));
+      var row = h('div', {'class': 'fam'});
+      row.appendChild(h('span', {}, f.name));
+      var bar = h('div', {'class': 'bar' + (pct !== null && pct >= 70 ? ' failed' : '')});
+      var fillEl = h('div', {style: 'width:0%'});
+      bar.appendChild(fillEl);
+      row.appendChild(bar);
+      row.appendChild(h('b', {}, pct === null ? '?' : pct + ' %'));
+      wrap.appendChild(row);
+      setTimeout(function () { fillEl.style.width = (pct || 0) + '%'; }, 60);  // animate in
+    });
+    return wrap;
+  }
+
+  function mitreChip(t) {
+    var m = /\b(T\d{4})(?:\.(\d{3}))?\b/.exec(t);
+    if (!m) return h('span', {'class': 'chip'}, t);
+    var url = 'https://attack.mitre.org/techniques/' + m[1] + (m[2] ? '/' + m[2] : '') + '/';
+    return h('a', {'class': 'chip mitre', href: url, target: '_blank', rel: 'noopener noreferrer'}, t);
+  }
+
+  function fill(el, r, i, d) {
+    clear(el);
+    el.appendChild(h('h4', {}, 'Cloud analysis report (Threat Vault)'));
+    if (d.status === 'loading') { el.appendChild(h('p', {'class': 'muted'}, 'Asking Threat Vault…')); return; }
+    if (d.status !== 'ok') {
+      el.appendChild(h('p', {'class': d.status === 'error' ? 'err' : 'muted'}, d.message || d.status));
+      if (d.status === 'pending' || d.status === 'error') {
+        var again = h('button', {type: 'button'}, 'Check again');
+        again.addEventListener('click', function () { load(r, i, false, el); });
+        el.appendChild(again);
+      }
+      return;
+    }
+    var sm = d.summary || {};
+    var services = [];
+    (sm.transactions || []).forEach(function (t) { services = services.concat(t.services || []); });
+    var met = h('div', {'class': 'metrics'});
+    [[services.length, 'detection service results'], [(sm.transactions || []).length, 'transactions'],
+     [(sm.mitre || []).length, 'MITRE ATT&CK techniques'], [(sm.cves || []).length, 'CVE matches']].forEach(function (m) {
+      var x = h('div', {'class': 'metric'});
+      x.appendChild(h('b', {}, String(m[0])));
+      x.appendChild(h('span', {}, m[1]));
+      met.appendChild(x);
+    });
+    el.appendChild(met);
+    var meta = h('p', {'class': 'muted'}, 'Report ' + short(d.report_id || sm.report_id || '') + ' ');
+    meta.appendChild(copyBtn(d.report_id || sm.report_id || ''));
+    meta.appendChild(document.createTextNode(' · ' + (d.cached ? 'stored ' : 'fetched ') + when(d.fetched || 0) +
+      (d.quota && d.quota.day_left !== undefined ? ' · Threat Vault quota left today: ' + d.quota.day_left +
+       (d.quota.day_limit ? ' / ' + d.quota.day_limit : '') : '')));
+    el.appendChild(meta);
+    if (sm.error) el.appendChild(h('p', {'class': 'err'}, 'Report error: ' + sm.error));
+
+    var cols = h('div', {'class': 'cols'});
+    var c1 = h('div'); c1.appendChild(h('h5', {}, 'Firewall'));
+    c1.appendChild(kvList(sm.firewall, [['hostname', 'Hostname'], ['model', 'Model'], ['panos', 'PAN-OS'],
+                                        ['content', 'Content'], ['mgmt_ip', 'Management IP'], ['serial', 'Serial', 1]]));
+    var c2 = h('div'); c2.appendChild(h('h5', {}, 'Session'));
+    c2.appendChild(kvList(sm.session, [['id', 'Session ID'], ['time', 'Timestamp'], ['source', 'Source'],
+                                       ['destination', 'Destination'], ['payload_type', 'Payload type']]));
+    cols.appendChild(c1); cols.appendChild(c2);
+    el.appendChild(cols);
+
+    (sm.transactions || []).forEach(function (t) {
+      var tx = h('div', {'class': 'tx'});
+      var head = h('p', {}, 'Transaction ' + (t.id || '?') + (t.sha256 ? ' · payload SHA256 ' + short(t.sha256) + ' ' : ''));
+      if (t.sha256) head.appendChild(copyBtn(t.sha256));
+      tx.appendChild(head);
+      (t.services || []).forEach(function (sv) {
+        var card = h('div', {'class': 'svc'});
+        var top = h('p');
+        top.appendChild(h('span', {'class': 'chip svc-name'}, sv.name));
+        if (sv.status) top.appendChild(h('span', {'class': 'badge ' + (sv.status === 'ok' ? 'done' : 'running')}, sv.status));
+        card.appendChild(top);
+        Object.keys(sv.attack || {}).forEach(function (k) {
+          var para = h('p');
+          para.appendChild(h('b', {}, k + ': '));
+          para.appendChild(document.createTextNode(sv.attack[k]));
+          card.appendChild(para);
+        });
+        if ((sv.families || []).length) {
+          card.appendChild(h('p', {'class': 'muted'}, 'Malware families (confidence)'));
+          card.appendChild(famBars(sv.families));
+        }
+        var pk = Object.keys(sv.payload || {});
+        if (pk.length) {
+          var det = h('details');
+          det.appendChild(h('summary', {}, 'Payload (' + pk.length + ' fields)'));
+          var dl = h('dl', {'class': 'kv'});
+          pk.forEach(function (k) { dl.appendChild(h('dt', {}, k)); dl.appendChild(h('dd', {'class': 'mono'}, sv.payload[k])); });
+          det.appendChild(dl);
+          card.appendChild(det);
+        }
+        tx.appendChild(card);
+      });
+      el.appendChild(tx);
+    });
+
+    if ((sm.mitre || []).length) {
+      el.appendChild(h('h5', {}, 'MITRE ATT&CK techniques'));
+      var chips = h('div', {'class': 'chips'});
+      sm.mitre.forEach(function (t) { chips.appendChild(mitreChip(t)); });
+      el.appendChild(chips);
+    }
+    if ((sm.cves || []).length) {
+      el.appendChild(h('h5', {}, 'CVE mapping'));
+      var t = h('table', {'class': 'hist'});
+      var tr = h('tr');
+      ['CVE', 'Name', 'Severity', 'Score', 'Confidence', 'Published'].forEach(function (c) { tr.appendChild(h('th', {}, c)); });
+      t.appendChild(tr);
+      sm.cves.forEach(function (c) {
+        var row = h('tr');
+        [c.id, c.name, c.severity, c.score, c.confidence, c.published].forEach(function (v) { row.appendChild(h('td', {}, v || '')); });
+        t.appendChild(row);
+      });
+      el.appendChild(t);
+    }
+    var acts = h('p');
+    acts.appendChild(h('a', {'class': 'button', href: base(r, i) + '.json'}, 'Download cloud report (JSON)'));
+    if (META.operator) {
+      acts.appendChild(h('a', {'class': 'button', href: base(r, i) + '.pcap'}, 'Download sample (PCAP)'));
+      var rf = h('button', {type: 'button'}, 'Ask Threat Vault again');
+      rf.addEventListener('click', function () { load(r, i, true, el); });
+      acts.appendChild(rf);
+    }
+    el.appendChild(acts);
   }
 
   function drawRun(r) {

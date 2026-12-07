@@ -136,9 +136,11 @@ resource "aws_iam_role_policy" "secret" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
-      Effect   = "Allow"
-      Action   = ["secretsmanager:GetSecretValue"]
-      Resource = [aws_secretsmanager_secret.panel.arn, aws_secretsmanager_secret.app.arn, aws_secretsmanager_secret.app_static.arn]
+      Effect = "Allow"
+      Action = ["secretsmanager:GetSecretValue"]
+      Resource = concat([aws_secretsmanager_secret.panel.arn, aws_secretsmanager_secret.app.arn, aws_secretsmanager_secret.app_fvp.arn,
+        aws_secretsmanager_secret.app_static.arn],
+      aws_secretsmanager_secret.threatvault[*].arn)
     }]
   })
 }
@@ -214,8 +216,19 @@ resource "aws_ssm_parameter" "topology" {
     pairs  = var.pairs
     ga_arn = var.ga_arn
     fw_ips = var.fw_mgmt_ips
-  }, var.fvp_demo_target == "" ? {} : { fvp = { enabled = true, target = var.fvp_demo_target, port = 80 } }))
+  }, var.fvp_demo_target == "" ? {} : { fvp = { enabled = true, target = var.fvp_demo_target, port = 80, tv_secret = aws_secretsmanager_secret.threatvault[0].name } }))
   tags = var.tags
+}
+
+# FVP demo: the organisation's Threat Vault API key, for the cloud analysis reports behind a threat
+# log's Cloud Report ID (a firewall cannot fetch them itself). Created EMPTY: the value is put in
+# out of band with scripts/panel-threatvault-key.sh, so the key never reaches Terraform state.
+resource "aws_secretsmanager_secret" "threatvault" {
+  count                   = var.fvp_demo_target == "" ? 0 : 1
+  name                    = "${var.name_prefix}-panel-threatvault"
+  description             = "Threat Vault API key for the admin panel's FVP cloud reports (set with scripts/panel-threatvault-key.sh)."
+  recovery_window_in_days = 0
+  tags                    = var.tags
 }
 
 resource "aws_iam_role_policy" "topology_param" {
@@ -240,12 +253,15 @@ locals {
   # The application code travels in a second secret, not in user_data: EC2 caps user_data at
   # 16 KB and the Python files alone exceed it. The host fetches it with its instance role.
   # Every .py/.js/.css under app/ except the unit tests, gzipped. A secret holds at most 64 KB, so
-  # the Python code and the static files (app/static/) travel in two secrets.
+  # the code travels in three secrets: the panel's Python core, the FVP demo's Python modules
+  # (fvp_*.py, threatvault.py) and the static files (app/static/).
   app_files = {
     for f in fileset("${path.module}/app", "**") : f => file("${path.module}/app/${f}")
     if !startswith(basename(f), "test_") && length(regexall("\\.(py|js|css)$", f)) > 0
   }
-  app_bundle        = base64gzip(jsonencode({ for f, c in local.app_files : f => c if !startswith(f, "static/") }))
+  fvp_files         = [for f in keys(local.app_files) : f if startswith(f, "fvp_") || f == "threatvault.py"]
+  app_bundle        = base64gzip(jsonencode({ for f, c in local.app_files : f => c if !startswith(f, "static/") && !contains(local.fvp_files, f) }))
+  app_fvp_bundle    = base64gzip(jsonencode({ for f, c in local.app_files : f => c if contains(local.fvp_files, f) }))
   app_static_bundle = base64gzip(jsonencode({ for f, c in local.app_files : f => c if startswith(f, "static/") }))
 }
 
@@ -279,6 +295,24 @@ resource "aws_secretsmanager_secret_version" "app" {
     precondition {
       condition     = length(local.app_bundle) <= 65536
       error_message = "The panel's Python bundle exceeds the 64 KB secret limit; split it further."
+    }
+  }
+}
+
+resource "aws_secretsmanager_secret" "app_fvp" {
+  name                    = "${var.name_prefix}-panel-fvp"
+  recovery_window_in_days = 0
+  tags                    = var.tags
+}
+
+resource "aws_secretsmanager_secret_version" "app_fvp" {
+  secret_id     = aws_secretsmanager_secret.app_fvp.id
+  secret_string = local.app_fvp_bundle
+
+  lifecycle {
+    precondition {
+      condition     = length(local.app_fvp_bundle) <= 65536
+      error_message = "The panel's FVP bundle exceeds the 64 KB secret limit; split it further."
     }
   }
 }
@@ -337,8 +371,8 @@ resource "aws_instance" "panel" {
     runs_table       = aws_dynamodb_table.runs.name
     operator_group   = var.operator_group
     gp_fqdn          = var.gp_portal_fqdn
-    app_secret_ids   = "${aws_secretsmanager_secret.app.id} ${aws_secretsmanager_secret.app_static.id}"
-    app_sha          = sha256("${local.app_bundle}${local.app_static_bundle}") # new code => new user_data => the hosts are replaced
+    app_secret_ids   = "${aws_secretsmanager_secret.app.id} ${aws_secretsmanager_secret.app_fvp.id} ${aws_secretsmanager_secret.app_static.id}"
+    app_sha          = sha256("${local.app_bundle}${local.app_fvp_bundle}${local.app_static_bundle}") # new code => new user_data => the hosts are replaced
   })
   user_data_replace_on_change = true
 
@@ -351,7 +385,8 @@ resource "aws_instance" "panel" {
 
   tags = merge(var.tags, { Name = "${var.name_prefix}-panel-${count.index + 1}" })
 
-  depends_on = [aws_secretsmanager_secret_version.panel, aws_secretsmanager_secret_version.app, aws_secretsmanager_secret_version.app_static]
+  depends_on = [aws_secretsmanager_secret_version.panel, aws_secretsmanager_secret_version.app, aws_secretsmanager_secret_version.app_fvp,
+  aws_secretsmanager_secret_version.app_static]
 }
 
 # --- ALB --------------------------------------------------------------------

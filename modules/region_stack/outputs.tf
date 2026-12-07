@@ -153,6 +153,11 @@ output "panel_alb_zone_id" {
   description = "Admin panel ALB hosted-zone id (Route53 alias)."
 }
 
+output "panel_threatvault_secret" {
+  value       = local.create_panel ? module.panel[0].threatvault_secret : null
+  description = "Secret for the Threat Vault API key of the panel's FVP cloud reports (null without panel_fvp_demo)."
+}
+
 output "panel_secret_arn" {
   value       = local.create_panel ? module.panel[0].secret_arn : null
   description = "Secrets Manager ARN with the panel's read-only firewall admin password."

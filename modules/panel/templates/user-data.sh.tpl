@@ -7,7 +7,7 @@ exec > >(tee /var/log/panel-bootstrap.log) 2>&1
 dnf install -y python3-pip jq
 mkdir -p /opt/panel
 # app code revision: ${app_sha}
-# The code travels in two secrets (Python, static files): one secret holds at most 64 KB.
+# The code travels in three secrets (Python core, FVP modules, static files): one secret holds at most 64 KB.
 for SID in ${app_secret_ids}; do
   APP=$(aws secretsmanager get-secret-value --region "${region}" --secret-id "$SID" --query SecretString --output text)
   echo "$APP" | base64 -d | gunzip > /opt/panel/bundle.json

@@ -822,7 +822,7 @@ blocking needs a UI clone with `reset-both`. Firewalls without ATP Plus do not s
 | Rule for Advanced Forwarding over the management interface | in code (`fvp_enabled`): `pae-advanced-forwarding` | `show running security-policy` |
 | Outbound 443 to `cds.fvp.tpcloud.paloaltonetworks.com`, `storage.googleapis.com` | management egress is open | after enabling, check the threat log and `show paed fqdns` |
 | VP profile with FVP ticked, in the group on the rules | `best-practice-1` in `lab-threat-prevention`, FVP on, all severities `reset-both` (pushed 2026-12-05) | `show config pushed-shared-policy`: `cloud-inline-avp yes` and `mica-engine-avp-enabled` entries |
-| Logs to Strata Logging Service | OK | Log Viewer shows the threat entries and the cloud report |
+| Logs to Strata Logging Service | OK | Log Viewer shows the threat entries (the cloud report itself: Threat Vault API) |
 
 The admin panel's FVP page reads every row above from each unit and shows how it is deployed.
 
@@ -887,7 +887,8 @@ would need a source address with a public path (untrust primaries have no EIP).
    `cloud-inline-avp unexpected node here`, 2026-11-21, before the release; if it fails again,
    clone in the Global scope and point the variable there.)
 4. Detections appear in *Incidents & Alerts → Log Viewer → Network/Threat*, threat name
-   *Pre-Disclosure Vulnerability Exploit*, and on the panel's FVP page.
+   *Pre-Disclosure Vulnerability Exploit*, and on the panel's FVP page. The cloud analysis report
+   behind the Cloud Report ID comes from the Threat Vault API (panel: see below).
 
 #### Demo trigger from the admin panel (`panel_fvp_demo`)
 
@@ -919,11 +920,31 @@ threat log for that destination.
   Forwarding, verdict, action), every log field, the cloud report id with a copy button, and two
   downloads: the event as JSON and an A4 **PDF report** (`/fvp/report/<run>/<entry>.pdf`, built on
   the panel host with reportlab; banner with the verdict, key tiles, the attack chain as a vector
-  drawing, all fields, the cloud report id and the run's steps). Runs share the failover lease, so
-  a demo never runs during a failover test.
-- The panel's code travels in two Secrets Manager secrets, `<prefix>-panel-app` (Python) and
-  `<prefix>-panel-static` (JS/CSS): a secret holds at most 64 KB, and a precondition stops the
-  apply if either bundle outgrows it.
+  drawing, all fields, the cloud analysis report (below) and the run's steps). Runs share the
+  failover lease, so a demo never runs during a failover test.
+- **Cloud analysis report (Threat Vault).** The firewall logs only the *Cloud Report ID*; the
+  report itself (firewall and session info, payload SHA256, detection service results with
+  MITRE ATT&CK techniques, CVE mapping) is only available from the **Threat Vault API**: PANW,
+  *View Advanced Threat Prevention Report*: "NGFWs do not have direct access to reports through
+  PAN-OS"; the download link next to the report ID in the SCM Log Viewer is documented for
+  Prisma Access. The panel fetches it (`POST /service/v1/atp/reports`, pan.dev/threat-vault) and
+  shows it in the event view: detection services, malware families with confidence bars, MITRE
+  techniques (linked to attack.mitre.org), CVE table, plus downloads of the raw JSON and, for
+  operators, the sample PCAP (`GET .../atp/reports/pcaps`). The PDF gets the same section. A
+  report is stored in the runs table after the first successful fetch (the key has a daily
+  quota); *Ask Threat Vault again* (operators) refreshes it. Threat Vault may need a few minutes
+  after the detection ("no report for this id yet", *Check again*).
+  - The key: Customer Support Portal → *Assets → API Key Management → Threat Vault API* (Super
+    User account; needs an active (Advanced) Threat Prevention subscription; one key per
+    organisation). Terraform creates the secret `<prefix>-panel-threatvault` **empty** (only with
+    `panel_fvp_demo`); put the key in with
+    `AWS_REGION=<region> PANEL_TV_SECRET=$(terraform output -raw panel_threatvault_secret)
+    THREAT_VAULT_API_KEY=... bash scripts/panel-threatvault-key.sh` (from `secrets.env`), so it
+    never reaches Terraform state. The panel re-reads it within 5 minutes; the FVP page says
+    whether it is set. The panel hosts reach the API through their normal outbound path.
+- The panel's code travels in three Secrets Manager secrets, `<prefix>-panel-app` (Python core),
+  `<prefix>-panel-fvp` (`fvp_*.py`, `threatvault.py`) and `<prefix>-panel-static` (JS/CSS): a
+  secret holds at most 64 KB, and a precondition stops the apply if a bundle outgrows it.
 - MTU: EC2 hosts use jumbo frames (MSS ~8960) and the firewall interfaces have MTU 1500 without
   MSS clamping, so a server's large answer through the firewalls was dropped (seen live: HTTP to
   the Spoke 1 server from a panel host timed out with the default MSS and answered 200 with MSS

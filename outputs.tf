@@ -154,6 +154,11 @@ output "panel_url" {
   value       = local.panel_on ? "https://${local.panel_fqdn}/" : null
 }
 
+output "panel_threatvault_secret" {
+  description = "Secrets Manager secret for the Threat Vault API key behind the panel's FVP cloud reports (scripts/panel-threatvault-key.sh); null without panel_fvp_demo."
+  value       = module.region_a.panel_threatvault_secret
+}
+
 output "panel_secret_arn" {
   description = "Secrets Manager ARN with the panel's read-only firewall admin login (used by scripts/panel-setup.sh)."
   value       = module.region_a.panel_secret_arn

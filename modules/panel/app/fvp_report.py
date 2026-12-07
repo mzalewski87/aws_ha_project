@@ -1,7 +1,8 @@
 """PDF report of one FVP demo event (one threat-log entry of one run), built with reportlab.
 
-Pure function of the stored run document: no firewall or AWS calls here, so it is unit-tested
-offline. Only the built-in PDF fonts are used (no font files on the hosts), so every value is
+Pure function of the stored run document and, when the panel has fetched it, the normalised
+Threat Vault cloud report (threatvault.summarize): no firewall or AWS calls here, so it is
+unit-tested offline. Only the built-in PDF fonts are used (no font files on the hosts), so every value is
 reduced to Latin-1 first.
 """
 import io
@@ -111,6 +112,97 @@ def chain_drawing(run, entry, width=170 * mm):
     return d
 
 
+def family_bars(fams, width):
+    """Horizontal confidence bars of the malware families a detection service named."""
+    rows = fams[:8]
+    d = Drawing(width, 14 * len(rows) + 2)
+    label_w, val_w = width * 0.36, 34
+    bar_w = width - label_w - val_w - 8
+    for n, f in enumerate(rows):
+        y = d.height - 12 - 14 * n
+        conf = f.get("confidence")
+        pct = None if conf is None else max(0.0, min(100.0, conf * 100 if conf <= 1 else conf))
+        d.add(String(0, y + 1, latin1(f.get("name", ""))[:40], fontName="Helvetica", fontSize=8, fillColor=INK))
+        d.add(Rect(label_w, y, bar_w, 8, rx=3, ry=3, fillColor=SOFT, strokeColor=None))
+        if pct:
+            d.add(Rect(label_w, y, bar_w * pct / 100, 8, rx=3, ry=3, fillColor=BAD if pct >= 70 else INFO, strokeColor=None))
+        d.add(String(width, y + 1, "?" if pct is None else f"{pct:.0f} %", fontName="Helvetica-Bold", fontSize=8,
+                     fillColor=INK, textAnchor="end"))
+    return d
+
+
+def _kv_table(pairs, st, width):
+    rows = [[_p(k, st["key"]), _p(v, st["mono"] if mono else st["body"])] for k, v, mono in pairs if v]
+    if not rows:
+        return Spacer(1, 1)
+    t = Table(rows, colWidths=[width * 0.38, width * 0.62])
+    t.setStyle(TableStyle([("LINEBELOW", (0, 0), (-1, -1), 0.3, LINE), ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                           ("TOPPADDING", (0, 0), (-1, -1), 2), ("BOTTOMPADDING", (0, 0), (-1, -1), 2)]))
+    return t
+
+
+def cloud_section(entry, atp, st, full):
+    """Flowables of the 'Cloud analysis' part: the Threat Vault report when the panel has it,
+    otherwise the report id and why the report is not in this PDF."""
+    out = [_p("Cloud analysis (Threat Vault)", st["h2"])]
+    atp = atp or {}
+    sm = atp.get("summary") if atp.get("status") == "ok" else None
+    if not sm:
+        for k, v in (entry.get("reports") or {}).items():
+            out += [_p(k.replace("_", " "), st["key"]), _p(v, st["mono"]), Spacer(1, 3)]
+        if not entry.get("reports"):
+            out.append(_p("No cloud report id in this log entry.", st["body"]))
+        out.append(_p(atp.get("message") or "The full cloud report is only available from the Threat Vault API "
+                      "(the firewall logs just its id); the panel adds it here once its Threat Vault key is set.",
+                      st["muted"]))
+        return [KeepTogether(out)]
+    svcs = [sv for t in sm.get("transactions") or [] for sv in t.get("services") or []]
+    out.append(_p(f"Report {sm.get('report_id') or atp.get('report_id') or '?'} - {len(svcs)} detection service "
+                  f"result(s), {len(sm.get('mitre') or [])} MITRE ATT&CK technique(s), "
+                  f"{len(sm.get('cves') or [])} CVE match(es).", st["muted"]))
+    if sm.get("error"):
+        out.append(_p("Report error: " + sm["error"], st["body"]))
+    fw, ses = sm.get("firewall") or {}, sm.get("session") or {}
+    half = full / 2 - 4
+    two = Table([[[_p("Firewall", st["key"]), _kv_table([("Hostname", fw.get("hostname"), 0), ("Model", fw.get("model"), 0),
+                                                          ("PAN-OS", fw.get("panos"), 0), ("Content", fw.get("content"), 0),
+                                                          ("Management IP", fw.get("mgmt_ip"), 0)], st, half)],
+                  [_p("Session", st["key"]), _kv_table([("Session ID", ses.get("id"), 0), ("Timestamp", ses.get("time"), 0),
+                                                         ("Source", ses.get("source"), 0), ("Destination", ses.get("destination"), 0),
+                                                         ("Payload type", ses.get("payload_type"), 0)], st, half)]]],
+                colWidths=[full / 2, full / 2])
+    two.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0)]))
+    out.append(two)
+    flow = [KeepTogether(out)]
+    for t in sm.get("transactions") or []:
+        part = [_p(f"Transaction {t.get('id') or '?'}", st["key"])]
+        if t.get("sha256"):
+            part.append(_p("payload SHA256 " + t["sha256"], st["mono"]))
+        for sv in t.get("services") or []:
+            inner = [_p(f"{sv.get('name')}" + (f"  ({sv['status']})" if sv.get("status") else ""), st["tile_v"])]
+            for k, v in (sv.get("attack") or {}).items():
+                inner.append(_p(f"{k}: {v}", st["body"]))
+            if sv.get("families"):
+                inner += [_p("Malware families (confidence)", st["key"]), family_bars(sv["families"], full - 20)]
+            for k, v in list((sv.get("payload") or {}).items())[:8]:
+                inner.append(_p(f"{k}: {v[:160]}", st["mono"]))
+            box = Table([[inner]], colWidths=[full])
+            box.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), BAD_SOFT), ("LINEBEFORE", (0, 0), (0, -1), 3, BAD),
+                                     ("LEFTPADDING", (0, 0), (-1, -1), 8), ("TOPPADDING", (0, 0), (-1, -1), 4),
+                                     ("BOTTOMPADDING", (0, 0), (-1, -1), 5)]))
+            part += [Spacer(1, 3), box]
+        flow.append(KeepTogether(part))
+    if sm.get("mitre"):
+        flow.append(KeepTogether([Spacer(1, 6), _p("MITRE ATT&CK techniques", st["key"]), _p(" · ".join(sm["mitre"]), st["body"])]))
+    if sm.get("cves"):
+        rows = [[_p(h, st["key"]) for h in ("CVE", "Name", "Severity", "Score", "Confidence")]]
+        rows += [[_p(c.get(k, ""), st["body"]) for k in ("id", "name", "severity", "score", "confidence")] for c in sm["cves"]]
+        ct = Table(rows, colWidths=[full * 0.2, full * 0.4, full * 0.14, full * 0.1, full * 0.16])
+        ct.setStyle(TableStyle([("LINEBELOW", (0, 0), (-1, -1), 0.3, LINE), ("VALIGN", (0, 0), (-1, -1), "TOP")]))
+        flow.append(KeepTogether([Spacer(1, 6), _p("CVE mapping", st["key"]), ct]))
+    return flow
+
+
 def _header(title, subtitle, stamp):
     def draw(canvas, doc):
         w, h = A4
@@ -125,15 +217,16 @@ def _header(title, subtitle, stamp):
         canvas.drawRightString(w - 18 * mm, h - 13 * mm, latin1(stamp))
         canvas.setFillColor(MUTED)
         canvas.setFont("Helvetica", 7.5)
-        canvas.drawString(18 * mm, 10 * mm, "Source: the firewall threat log, read through the read-only XML API. "
-                                            "Lab admin panel, Frontier Virtual Patching demo.")
+        canvas.drawString(18 * mm, 10 * mm, "Sources: the firewall threat log (read-only XML API) and the Threat Vault "
+                                            "API cloud report. Lab admin panel, FVP demo.")
         canvas.drawRightString(w - 18 * mm, 10 * mm, f"Page {doc.page}")
         canvas.restoreState()
     return draw
 
 
-def build_pdf(run, entry, generated_by="", now=None, compress=True):
-    """bytes of an A4 PDF for one threat-log entry of one FVP demo run."""
+def build_pdf(run, entry, generated_by="", now=None, compress=True, atp=None):
+    """bytes of an A4 PDF for one threat-log entry of one FVP demo run; `atp` = the panel's
+    answer for the entry's Threat Vault report ({status, summary, message, ...}) or None."""
     st = _styles()
     now = now if now is not None else time.time()
     stamp = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(now))
@@ -172,17 +265,7 @@ def build_pdf(run, entry, generated_by="", now=None, compress=True):
                              ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3)]))
     story += [_p("Event details", st["h2"]), det]
 
-    reports = entry.get("reports") or {}
-    cloud = [_p("Cloud analysis", st["h2"])]
-    if reports:
-        for k, v in reports.items():
-            cloud += [_p(k.replace("_", " "), st["key"]), _p(v, st["mono"]), Spacer(1, 3)]
-    else:
-        cloud.append(_p("No cloud report id in this log entry.", st["body"]))
-    cloud.append(_p("The full cloud report: Strata Cloud Manager > Incidents & Alerts > Log Viewer > Network/Threat, "
-                    f"open the entry for destination {entry.get('dst', '?')}, threat ID {entry.get('tid') or '?'}"
-                    f", session {entry.get('sessionid') or '?'}.", st["muted"]))
-    story.append(KeepTogether(cloud))
+    story += cloud_section(entry, atp, st, full)
 
     steps = [[_p(f"+{s.get('t', '')} s", st["key"]), _p(s.get("msg", ""), st["body"]),
               _p({True: "ok", False: "failed"}.get(s.get("ok"), ""), st["key"])] for s in run.get("steps") or []]
