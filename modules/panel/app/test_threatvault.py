@@ -36,6 +36,22 @@ SCHEMA = {
     "techniques": ["T1071.001 Web Protocols", "T1071.001 Web Protocols"],
 }
 
+# Shape the API really returned for an FVP detection (2026-12-07); every value here is made up.
+LIVE_BODY = {"success": True, "message": "Successful", "data": {"reports": {"reports": [{
+    "report_id": RID, "region": "example-region",
+    "panos_info": {"csp_id": "x", "fw_hostname": "fw-test", "fw_model": "PA-VM", "fw_serial": "000000000000001",
+                   "fw_sw_version": "12.2.4", "fw_app_version": "9999-10000", "fw_addr_v4": "10.0.0.11", "fw_addr_v6": ""},
+    "session_info": {"session_id": "1070", "session_timestamp": "2026-12-05T01:20:41-08:00",
+                     "flow_info": {"saddr": "10.11.30.55", "sport": "40312", "daddr": "10.12.0.10", "dport": "80"}},
+    "transaction_data": [{"transaction_id": 0, "payload_sha256": "12" * 32, "detection_results": [{
+        "detection_service": "Frontier Virtual Patching Service", "detection_ts": 1796466353000,
+        "details": {"verdict": 1, "payload_info": {}, "detection_results": [{
+            "data_type": 8, "payload_info": {"body": "example body"},
+            "results": [{"threat_name": "Pre-Disclosure Vulnerability Exploit", "signature_id": 999999,
+                         "severity": "critical", "category": "code-execution", "verdict": "malicious",
+                         "default_action": "reset", "description": "Example description.",
+                         "released_at": "2026-11-01T00:00:00Z", "updated_at": "2026-11-02T00:00:00Z"}]}]}}]}]}]}}}
+
 
 class Resp:
     def __init__(self, status=200, body=None, headers=None, content=b"", ctype="application/octet-stream"):
@@ -94,6 +110,20 @@ class Fetch(unittest.TestCase):
         self.assertEqual(url, tv.API + "/atp/reports")
         self.assertEqual(kw["json"], {"id": [RID]})
         self.assertEqual(kw["headers"]["X-API-KEY"], "k")
+
+    def test_live_shape_is_unwrapped(self):
+        rep, _ = tv.fetch_report("k", RID, Http(Resp(200, LIVE_BODY)))
+        self.assertEqual(rep["report_id"], RID)
+        s = tv.summarize(rep)
+        self.assertEqual(s["region"], "example-region")
+        svc = s["transactions"][0]["services"][0]
+        self.assertEqual(svc["name"], "Frontier Virtual Patching Service")
+        self.assertEqual(svc["verdict"], "malicious")
+        self.assertEqual(svc["time"], "2026-12-05 10:25:53 UTC")          # milliseconds understood
+        self.assertEqual(svc["results"][0]["signature_id"], "999999")
+        self.assertEqual(svc["results"][0]["default_action"], "reset")
+        self.assertEqual(svc["payload"], {"body": "example body"})
+        self.assertEqual(tv.summarize(LIVE_BODY["data"])["report_id"], RID)  # a still-wrapped report too
 
     def test_no_report_yet(self):
         self.assertEqual(tv.fetch_report("k", RID, Http(Resp(200, {"success": True, "data": []})))[0], None)

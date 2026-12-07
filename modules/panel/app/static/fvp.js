@@ -228,8 +228,29 @@
         var card = h('div', {'class': 'svc'});
         var top = h('p');
         top.appendChild(h('span', {'class': 'chip svc-name'}, sv.name));
+        if (sv.verdict) top.appendChild(h('span', {'class': 'badge ' + (/malicious|1/.test(sv.verdict) ? 'failed' : 'done')},
+                                              'verdict: ' + sv.verdict));
         if (sv.status) top.appendChild(h('span', {'class': 'badge ' + (sv.status === 'ok' ? 'done' : 'running')}, sv.status));
+        if (sv.time) top.appendChild(h('span', {'class': 'muted'}, ' detected ' + sv.time));
         card.appendChild(top);
+        (sv.results || []).forEach(function (res) {
+          var rt = h('div', {'class': 'sig'});
+          var head = h('p');
+          head.appendChild(h('b', {}, res.threat_name || 'signature'));
+          if (res.signature_id) head.appendChild(document.createTextNode(' · signature ' + res.signature_id));
+          rt.appendChild(head);
+          var chips = h('div', {'class': 'chips'});
+          [['severity', 'severity'], ['category', 'category'], ['verdict', 'verdict'], ['default_action', 'default action']].forEach(function (f) {
+            if (res[f[0]]) chips.appendChild(h('span', {'class': 'chip' + (f[0] === 'severity' && /critical|high/.test(res[f[0]]) ? ' sev' : '')},
+                                                 f[1] + ': ' + res[f[0]]));
+          });
+          rt.appendChild(chips);
+          if (res.description) rt.appendChild(h('p', {}, res.description));
+          var dates = [['released_at', 'signature released'], ['updated_at', 'updated']].filter(function (f) { return res[f[0]]; })
+            .map(function (f) { return f[1] + ' ' + res[f[0]]; }).join(' · ');
+          if (dates) rt.appendChild(h('p', {'class': 'muted'}, dates));
+          card.appendChild(rt);
+        });
         Object.keys(sv.attack || {}).forEach(function (k) {
           var para = h('p');
           para.appendChild(h('b', {}, k + ': '));
@@ -243,7 +264,7 @@
         var pk = Object.keys(sv.payload || {});
         if (pk.length) {
           var det = h('details');
-          det.appendChild(h('summary', {}, 'Payload (' + pk.length + ' fields)'));
+          det.appendChild(h('summary', {}, 'Payload seen by the cloud (' + pk.length + (pk.length === 1 ? ' field)' : ' fields)')));
           var dl = h('dl', {'class': 'kv'});
           pk.forEach(function (k) { dl.appendChild(h('dt', {}, k)); dl.appendChild(h('dd', {'class': 'mono'}, sv.payload[k])); });
           det.appendChild(dl);

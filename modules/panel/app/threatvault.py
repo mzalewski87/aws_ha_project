@@ -7,9 +7,12 @@ PANW "View Advanced Threat Prevention Report"; API: pan.dev/threat-vault, operat
 postatpreportsbatchmode and getatppcaps). The key is the organisation's Threat Vault API key
 (Customer Support Portal > Assets > API Key Management) and lives in Secrets Manager only.
 
-The published schema and the published example differ (transaction_data as an object or a list;
-results under "reports"/"ds_report" or "detection_results"), so summarize() accepts both and the
-raw JSON is always kept. No AWS or Flask here, so it is unit-tested offline.
+The published schema, the published example and what the API really returned for an FVP
+detection (2026-12-07) all differ: the live answer wraps the reports as data.reports.reports[],
+transaction_data is a list, and detection_results is a list of {detection_service, detection_ts,
+details: {verdict, payload_info, detection_results: [{payload_info, results: [{threat_name,
+signature_id, severity, category, verdict, default_action, description, released_at,
+updated_at}]}]}}. find_reports()/summarize() accept all three and the raw JSON is always kept. No AWS or Flask here, so it is unit-tested offline.
 """
 import re
 
@@ -86,10 +89,26 @@ def fetch_report(key, rid, http):
         raise TVError("Threat Vault answered with something that is not JSON")
     if not body.get("success", True):
         raise TVError(f"Threat Vault: {str(body.get('message') or 'request failed')[:200]}")
-    data = body.get("data") or []
-    data = data if isinstance(data, list) else [data]
-    match = [d for d in data if isinstance(d, dict) and str(d.get("report_id", "")).lower() == rid]
-    return (match or [d for d in data if isinstance(d, dict)] or [None])[0], quota
+    found = find_reports(body.get("data"))
+    match = [d for d in found if str(d.get("report_id", "")).lower() == rid]
+    return (match or found or [None])[0], quota
+
+
+_REPORT_KEYS = ("report_id", "panos_info", "session_info", "transaction_data")
+
+
+def find_reports(node, depth=0):
+    """Report objects anywhere in the answer's data: a dict carrying report fields, however deep
+    it is wrapped (live: data.reports.reports[])."""
+    if depth > 6:
+        return []
+    if isinstance(node, dict):
+        if any(k in node for k in _REPORT_KEYS):
+            return [node]
+        return [r for v in node.values() for r in find_reports(v, depth + 1)]
+    if isinstance(node, list):
+        return [r for v in node for r in find_reports(v, depth + 1)]
+    return []
 
 
 def fetch_pcap(key, rid, http):
@@ -150,13 +169,47 @@ def _families(items):
     return sorted(fam, key=lambda x: -(x["confidence"] or 0))
 
 
-def _service(name, status, details):
-    """One detection-service result: name, status, attack analysis, families, payload."""
+def _when(ts):
+    """Epoch seconds or milliseconds -> 'YYYY-MM-DD HH:MM:SS UTC' ('' if not a number)."""
+    import time
+    try:
+        t = float(ts)
+    except (TypeError, ValueError):
+        return _s(ts)
+    if t > 1e12:
+        t /= 1000.0
+    return time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(t)) if t > 0 else ""
+
+
+_RESULT_FIELDS = ("threat_name", "signature_id", "severity", "category", "verdict", "default_action",
+                  "description", "released_at", "updated_at")
+
+
+def _results(details):
+    """Signature results of an FVP-style detection: details.detection_results[].results[]."""
+    out, payload = [], {}
+    for dr in _as_list(details.get("detection_results")):
+        if not isinstance(dr, dict):
+            continue
+        payload.update(_flat(dr.get("payload_info")))
+        for r in _as_list(dr.get("results")):
+            if isinstance(r, dict):
+                out.append({k: _s(r.get(k)) for k in _RESULT_FIELDS if r.get(k) not in (None, "")})
+    return out, payload
+
+
+def _service(name, status, details, when=None):
+    """One detection-service result: name, status/verdict, time, signature results, attack
+    analysis, malware families, payload."""
     d = details if isinstance(details, dict) else {}
     attack = d.get("attack_analysis") or {k: d[k] for k in d if k.lower().startswith("attack ")}
-    return {"name": _s(name) or "detection service", "status": _s(status),
+    results, inner_payload = _results(d)
+    verdicts = [r.get("verdict") for r in results if r.get("verdict")]
+    verdict = verdicts[0] if verdicts else {1: "malicious", 0: "benign"}.get(d.get("verdict"), _s(d.get("verdict")))
+    return {"name": _s(name) or "detection service", "status": _s(status), "verdict": verdict,
+            "time": _when(when) if when is not None else "", "results": results,
             "attack": _flat(attack), "families": _families(d.get("malware_families")),
-            "payload": _flat(d.get("payload_info"))}
+            "payload": {**_flat(d.get("payload_info")), **inner_payload}}
 
 
 def _services(tx):
@@ -167,9 +220,10 @@ def _services(tx):
         dsr = _as_list(rep.get("ds_report")) or [{}]
         for one in dsr:
             out.append(_service(rep.get("ds_name"), rep.get("status"), one))
-    for res in _as_list(tx.get("detection_results")):    # published schema
+    for res in _as_list(tx.get("detection_results")):    # published schema and live FVP answer
         if isinstance(res, dict):
-            out.append(_service(res.get("detection_service"), res.get("status"), res.get("details")))
+            out.append(_service(res.get("detection_service"), res.get("status"), res.get("details"),
+                                res.get("detection_ts")))
     return out
 
 
@@ -256,6 +310,8 @@ def summarize(report):
     """What the panel and the PDF show: firewall, session, transactions with their detection
     services, MITRE techniques, CVE mapping. Every value is a string or a list of them."""
     r = report if isinstance(report, dict) else {}
+    if r and not any(k in r for k in _REPORT_KEYS):     # still wrapped
+        r = (find_reports(r) or [{}])[0]
     pan = r.get("panos_info") or {}
     ses = r.get("session_info") or {}
     flow = ses.get("flow_info") or {}
@@ -267,6 +323,7 @@ def summarize(report):
     return {
         "report_id": _s(r.get("report_id")),
         "error": _s(r.get("err_msg")),
+        "region": _s(r.get("region")),
         "firewall": {k: _s(pan.get(f)) for k, f in (("hostname", "fw_hostname"), ("model", "fw_model"),
                                                     ("panos", "fw_sw_version"), ("content", "fw_app_version"),
                                                     ("mgmt_ip", "fw_addr_v4"), ("serial", "fw_serial"))

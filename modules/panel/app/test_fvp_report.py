@@ -70,6 +70,15 @@ class Report(unittest.TestCase):
             self.assertIn(s, t)
         self.assertNotIn("000000000000001", t)   # the serial stays out of the PDF
 
+    def test_cloud_section_live_fvp_report(self):
+        import threatvault
+        from test_threatvault import LIVE_BODY
+        t = self.text(RUN, ENTRY, atp={"status": "ok", "summary": threatvault.summarize(LIVE_BODY["data"])})
+        for s in ("Frontier Virtual Patching Service", "verdict: malicious", "signature 999999", "default action reset",
+                  "Example description.", "signature released 2026-11-01", "Payload seen by the cloud: body (12 chars)"):
+            self.assertIn(s, t)
+        self.assertNotIn("example body", t)      # payload bytes stay in the JSON download
+
     def test_cloud_section_without_report_says_why(self):
         t = self.text(RUN, ENTRY)
         self.assertIn("only available from the Threat Vault API", t)

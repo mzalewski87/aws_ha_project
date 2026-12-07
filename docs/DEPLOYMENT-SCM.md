@@ -933,7 +933,12 @@ threat log for that destination.
   operators, the sample PCAP (`GET .../atp/reports/pcaps`). The PDF gets the same section. A
   report is stored in the runs table after the first successful fetch (the key has a daily
   quota); *Ask Threat Vault again* (operators) refreshes it. Threat Vault may need a few minutes
-  after the detection ("no report for this id yet", *Check again*).
+  after the detection ("no report for this id yet", *Check again*). The live answer for an FVP
+  detection (2026-12-07) matches neither the published schema nor the example: the report sits in
+  `data.reports.reports[]`, and `detection_results` lists the *Frontier Virtual Patching Service*
+  with its verdict, detection time and signature results (threat name, signature id, severity,
+  category, verdict, default action, description, release/update dates); the parser accepts all
+  three shapes. The PDF names the payload fields but leaves the bytes to the JSON download.
   - The key: Customer Support Portal → *Assets → API Key Management → Threat Vault API* (Super
     User account; needs an active (Advanced) Threat Prevention subscription; one key per
     organisation). Terraform creates the secret `<prefix>-panel-threatvault` **empty** (only with

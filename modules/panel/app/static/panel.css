@@ -111,3 +111,6 @@ a.chip.mitre { border-color: var(--info); color: var(--info); text-decoration: n
 .fams .fam { display: grid; grid-template-columns: minmax(8rem, 14rem) 1fr 3.5rem; gap: .6rem; align-items: center; font-size: .9em; }
 .fams .bar { margin: .25rem 0; }
 .fams .fam b { text-align: right; }
+.atp .sig { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: .3rem .6rem; margin: .4rem 0; }
+.atp .sig p { margin: .2rem 0; }
+.chip.sev { border-color: var(--bad); color: var(--bad); font-weight: 600; }

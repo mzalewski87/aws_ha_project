@@ -179,13 +179,31 @@ def cloud_section(entry, atp, st, full):
         if t.get("sha256"):
             part.append(_p("payload SHA256 " + t["sha256"], st["mono"]))
         for sv in t.get("services") or []:
-            inner = [_p(f"{sv.get('name')}" + (f"  ({sv['status']})" if sv.get("status") else ""), st["tile_v"])]
+            title = sv.get("name") or "detection service"
+            title += "".join(f"  - {x}" for x in (("verdict: " + sv["verdict"]) if sv.get("verdict") else "",
+                                                   sv.get("status") or "") if x)
+            inner = [_p(title, st["tile_v"])]
+            if sv.get("time"):
+                inner.append(_p("Detected " + sv["time"], st["muted"]))
+            for res in sv.get("results") or []:
+                line = " · ".join(x for x in (res.get("threat_name"), res.get("signature_id") and "signature " + res["signature_id"],
+                                              res.get("severity"), res.get("category"), res.get("verdict"),
+                                              res.get("default_action") and "default action " + res["default_action"]) if x)
+                inner.append(_p(line, st["body"]))
+                if res.get("description"):
+                    inner.append(_p(res["description"], st["muted"]))
+                dates = " · ".join(f"{lbl} {res[k]}" for k, lbl in (("released_at", "signature released"), ("updated_at", "updated")) if res.get(k))
+                if dates:
+                    inner.append(_p(dates, st["muted"]))
             for k, v in (sv.get("attack") or {}).items():
                 inner.append(_p(f"{k}: {v}", st["body"]))
             if sv.get("families"):
                 inner += [_p("Malware families (confidence)", st["key"]), family_bars(sv["families"], full - 20)]
-            for k, v in list((sv.get("payload") or {}).items())[:8]:
-                inner.append(_p(f"{k}: {v[:160]}", st["mono"]))
+            # Payload values are only named here (the bytes themselves stay in the JSON download).
+            pay = sv.get("payload") or {}
+            if pay:
+                inner.append(_p("Payload seen by the cloud: " + ", ".join(f"{k} ({len(v)} chars)" for k, v in list(pay.items())[:8]),
+                                st["muted"]))
             box = Table([[inner]], colWidths=[full])
             box.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), BAD_SOFT), ("LINEBEFORE", (0, 0), (0, -1), 3, BAD),
                                      ("LEFTPADDING", (0, 0), (-1, -1), 8), ("TOPPADDING", (0, 0), (-1, -1), 4),
