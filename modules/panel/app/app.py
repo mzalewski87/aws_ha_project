@@ -249,7 +249,7 @@ PAGE = """<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport c
 <title>{{ title ~ ' · ' if title }}Lab admin panel</title>
 <link rel=stylesheet href="{{ url_for('static', filename='panel.css') }}">
 <header class=top><div class=wrap>
-<a class=brand href="{{ url_for('home') }}">{% if logo %}<img src="{{ url_for('brand_logo', variant='dark') }}" alt="Palo Alto Networks">{% else %}<span class=wordmark>Palo Alto Networks</span>{% endif %}<span class=app>Lab admin panel</span></a>
+<a class=brand href="{{ url_for('home') }}">{% if session.user %}{% if logo %}<img src="{{ url_for('brand_logo', variant='dark') }}" alt="Palo Alto Networks">{% else %}<span class=wordmark>Palo Alto Networks</span>{% endif %}{% endif %}<span class=app>Lab admin panel</span></a>
 {% if session.user %}<nav>{% for ep, label in tabs %}<a href="{{ url_for(ep) }}"{% if ep == active %} class=active aria-current=page{% endif %}>{{ label }}</a>{% endfor %}</nav>
 <div class=who><span class=avatar aria-hidden=true>{{ session.user[:1]|upper }}</span><span class=name>{{ session.user }}<small>{{ session.role }}</small></span><a href="{{ url_for('logout') }}">Log out</a></div>{% endif %}
 </div></header>
@@ -274,8 +274,9 @@ def page(body_template, **ctx):
 
 @app.get("/brand/logo-<variant>.svg")
 def brand_logo(variant):
-    """The logo re-drawn from its plain shapes (brand.py); public, the sign-in page shows it."""
-    if BRAND is None or variant not in ("light", "dark"):
+    """The logo re-drawn from its plain shapes (brand.py). Signed-in users only: nothing before the
+    sign-in names the vendor (the sign-in page carries no logo)."""
+    if BRAND is None or variant not in ("light", "dark") or not logged_in():
         abort(404)
     return Response(BRAND.svg(dark=variant == "dark"), mimetype="image/svg+xml")
 
@@ -317,7 +318,6 @@ def login():
         audit("login_failed", target=user)
         error = "Sign-in failed."
     return page("""<form method=post class="card login"><input type=hidden name=csrf value="{{ csrf }}">
-{% if logo %}<img class=login-logo src="{{ url_for('brand_logo', variant='light') }}" alt="Palo Alto Networks">{% endif %}
 <h2>Sign in</h2><p class=muted>Use your Active Directory account (member of the panel admin or operator group).</p>
 <label>User<input name=username autocomplete=username required autofocus></label>
 <label>Password<input name=password type=password autocomplete=current-password required></label>
@@ -1552,8 +1552,8 @@ def shell_targets(force=False):
     return _shell_targets["list"]
 
 
-@app.get("/shell")
-def shell():
+def _shell_gate():
+    """None when the user may use the shell page, else the response to return."""
     gate = need_login()
     if gate:
         return gate
@@ -1567,37 +1567,84 @@ def shell():
 so if you were added after your last sign-in, <a href="{{ url_for('logout') }}">sign out</a> and sign in again.
 To add an account: <code>PANEL_SHELL_USERS=&lt;account&gt; bash scripts/panel-setup.sh ad</code>.</p></div>""",
                     group=CFG["shell_group"]), 403
-    web = [dict(site=k, **v) for k, v in sorted((CFG["web"] or {}).items()) if isinstance(v, dict)]
-    meta = {"fresh": shell_fresh(), "assets": os.path.isfile(os.path.join(VENDOR, "xterm.js")) and SOCK is not None,
-            "targets": shell_targets(), "fresh_minutes": SHELL_FRESH_LOGIN // 60,
+    return None
+
+
+def _shell_meta(target=""):
+    return {"fresh": shell_fresh(), "assets": os.path.isfile(os.path.join(VENDOR, "xterm.js")) and SOCK is not None,
+            "targets": shell_targets(), "fresh_minutes": SHELL_FRESH_LOGIN // 60, "target": target,
             "idle_minutes": sh.IDLE_LIMIT // 60, "max_hours": sh.MAX_SESSION // 3600}
-    audit("view_shell")
-    return page("""<div class=card><h2>Shell</h2>
-<p>An interactive terminal through AWS Systems Manager Session Manager: no SSH, the session runs as
-<code>ssm-user</code>, which may use <code>sudo</code> (e.g. <code>sudo -i</code>, <code>sudo dnf install</code> /
-<code>sudo apt install</code>, <code>sudo journalctl -f</code>). Every session and every line you type is written
-to the audit log. A session ends after {{ meta.idle_minutes }} minutes without input or after {{ meta.max_hours }} hours.</p>
-{% if not meta.fresh %}<p class=err><b>Sign out and sign in again to open a shell</b> (needs a sign-in within the last
-{{ meta.fresh_minutes }} minutes).</p>{% endif %}
-{% if not meta.assets %}<p class=err>The terminal components are not installed on this panel host (see the bootstrap log).</p>{% endif %}
-<div class=shell-targets id=shell-targets>{% for t in meta.targets %}
-<button type=button class="ghost target" data-id="{{ t.id }}" {{ 'disabled' if not (meta.fresh and meta.assets) }}>
-<b>{{ t.name }}</b><span class=muted>{{ t.role or 'host' }} · {{ t.ip }} · {{ t.az }}</span></button>
-{% else %}<p class=muted>No host carries the PanelShell tag of this deployment.</p>{% endfor %}</div></div>
-{% if web %}<div class=card><h2>Web targets</h2>
-<p class=muted>Published through the firewalls (HTTPS decrypted there, real client addresses in every log).
-Generated passwords: open the host above and run <code>sudo cat /root/web-credentials</code>.</p>
-<table><tr><th>Site</th><th>Stack</th><th>Sign-in</th></tr>{% for w in web %}
-<tr><td><a href="{{ w.url }}" target=_blank rel=noopener>{{ w.url }}</a></td><td>{{ w.what }}</td><td>{{ w.login }}</td></tr>
-{% endfor %}</table></div>{% endif %}
-<div class="card shell-card" id=shell-card hidden><div class=row><h2 id=shell-title>Terminal</h2>
-<span><span id=shell-state class=pill>connecting</span> <button type=button class=ghost id=shell-close>Disconnect</button></span></div>
+
+
+# Terminal card + its toolbar (shared by the Shell page and the stand-alone terminal tab).
+SHELL_TERM = """<div class="card shell-card" id=shell-card {{ 'hidden' if not meta.target }}>
+<div class=term-bar><b id=shell-title>Terminal</b><span id=shell-state class=pill>idle</span>
+<span class=term-tools>
+<label class=mini-l>Theme <select id=term-theme></select></label>
+<label class=mini-l>Font <select id=term-font></select></label>
+<button type=button class="ghost mini" id=term-max title="Fill the browser window">Maximize</button>
+<button type=button class="ghost mini" id=term-tab title="Open this host in a new browser tab">New tab</button>
+<button type=button class="primary mini" id=shell-conn>Connect</button></span></div>
 <div id=term></div></div>
 <link rel=stylesheet href="{{ url_for('static', filename='vendor/xterm.css') }}">
 <script src="{{ url_for('static', filename='vendor/xterm.js') }}"></script>
 <script src="{{ url_for('static', filename='vendor/addon-fit.js') }}"></script>
 <script type=application/json id=shell-data>{{ meta|tojson }}</script>
-<script src="{{ url_for('static', filename='shell.js') }}"></script>""", meta=meta, web=web)
+<script src="{{ url_for('static', filename='shell.js') }}"></script>"""
+
+
+@app.get("/shell")
+def shell():
+    gate = _shell_gate()
+    if gate:
+        return gate
+    web = [dict(site=k, **v) for k, v in sorted((CFG["web"] or {}).items()) if isinstance(v, dict)]
+    meta = _shell_meta()
+    audit("view_shell")
+    return page("""<div class=card><h2>Shell</h2>
+<p>Click a host in the diagram for an interactive terminal through AWS Systems Manager Session Manager: no SSH,
+a <code>bash</code> login shell as <code>ssm-user</code>, which may use <code>sudo</code> (<code>sudo -i</code>,
+<code>sudo apt install</code> / <code>sudo dnf install</code>, <code>sudo journalctl -f</code>). Every session and every
+line you type is written to the audit log. A session ends after {{ meta.idle_minutes }} minutes without input or after
+{{ meta.max_hours }} hours.</p>
+{% if not meta.fresh %}<p class=err><b>Sign out and sign in again to open a shell</b> (needs a sign-in within the last
+{{ meta.fresh_minutes }} minutes).</p>{% endif %}
+{% if not meta.assets %}<p class=err>The terminal components are not installed on this panel host (see the bootstrap log).</p>{% endif %}
+<div id=shell-map class=shell-map role=group aria-label="Hosts reachable through the web shell"></div>
+<details class=host-list><summary>All hosts as a list</summary><div class=shell-targets id=shell-targets>{% for t in meta.targets %}
+<button type=button class="ghost target" data-id="{{ t.id }}" {{ 'disabled' if not (meta.fresh and meta.assets) }}>
+<b>{{ t.name }}</b><span class=muted>{{ t.role or 'host' }} · {{ t.ip }} · {{ t.az }}</span></button>
+{% else %}<p class=muted>No host carries the PanelShell tag of this deployment.</p>{% endfor %}</div></details></div>
+""" + SHELL_TERM + """
+{% if web %}<div class=card><h2>Web targets</h2>
+<p class=muted>Published through the firewalls (HTTPS decrypted there, real client addresses in every log).
+Generated passwords: open the host and run <code>sudo cat /root/web-credentials</code>.</p>
+<table><tr><th>Site</th><th>Stack</th><th>Sign-in</th></tr>{% for w in web %}
+<tr><td><a href="{{ w.url }}" target=_blank rel=noopener>{{ w.url }}</a></td><td>{{ w.what }}</td><td>{{ w.login }}</td></tr>
+{% endfor %}</table></div>{% endif %}""", meta=meta, web=web)
+
+
+@app.get("/shell/t/<target>")
+def shell_tab(target):
+    """One host's terminal alone in a browser tab (the Shell page's "New tab")."""
+    gate = _shell_gate()
+    if gate:
+        return gate
+    try:
+        target = sh.valid_instance_id(target)
+    except ValueError:
+        abort(404)
+    meta = _shell_meta(target)
+    host = next((t for t in meta["targets"] if t["id"] == target), None)
+    if host is None:
+        abort(404)
+    audit("view_shell_tab", target=target)
+    from flask import render_template_string as rts
+    return rts("""<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>{{ host.name }} · Shell</title><link rel=stylesheet href="{{ url_for('static', filename='panel.css') }}">
+<body class=term-only>
+{% if not meta.fresh %}<p class=err>Sign out and sign in again to open a shell (needs a sign-in within the last {{ meta.fresh_minutes }} minutes).</p>{% endif %}
+""" + SHELL_TERM, meta=meta, host=host)
 
 
 def shell_ws(ws):
@@ -1633,7 +1680,7 @@ def shell_ws(ws):
         env.pop(k)   # the panel's own secrets (firewall password, session key) stay out of the child
     started = time.time()
     try:
-        why = sh.bridge(ws, sh.ssm_command(target, CFG["region"]), env,
+        why = sh.bridge(ws, sh.ssm_command(target, CFG["region"], (CFG["shell"] or {}).get("document", "")), env,
                         lambda text, edited: audit("shell_input", target=target, line=text, edited=edited))
     finally:
         SHELL_SLOTS.give(user)

@@ -76,9 +76,23 @@ map \$host \$web_backend {
   ~^web3\\.$z\$        http://$WEB3_IP:8080;
   ~^web4\\.$z\$        http://$WEB4_IP:3000;
 }
+# HTTP only redirects: a known site to itself over HTTPS, anything else (bare IP, unknown name) to
+# web1. The firewall still inspects the plain request before the 301 goes back.
+map \$host \$https_host {
+  default              web1.$ZONE;
+  ~^web[1-4]\\.$z\$    \$host;
+}
 
 server {
   listen 80 default_server;
+  server_name _;
+  server_tokens off;
+  access_log /var/log/nginx/web-targets.log webt;
+  location = /.edge-health { access_log off; return 200 "ok\\n"; }
+  location / { return 301 https://\$https_host\$request_uri; }
+}
+
+server {
   listen 443 ssl default_server;
   server_name _;
   # In the server block: Ubuntu's nginx.conf already sets ssl_protocols at http level, and a
@@ -87,8 +101,9 @@ server {
   ssl_certificate_key /etc/nginx/tls/web.key;
   ssl_protocols       TLSv1.2 TLSv1.3;
   server_tokens       off;
+  add_header Strict-Transport-Security "max-age=31536000" always;
   access_log /var/log/nginx/web-targets.log webt;
-  location = /.edge-health { access_log off; return 200 "ok\n"; }
+  location = /.edge-health { access_log off; return 200 "ok\\n"; }
   location / {
     proxy_pass \$web_backend;
     include /etc/nginx/web-proxy.conf;

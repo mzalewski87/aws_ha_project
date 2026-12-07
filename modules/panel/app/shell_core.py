@@ -154,8 +154,10 @@ def _stop(pid):
             time.sleep(0.1)
 
 
-def ssm_command(instance_id, region):
-    return ["aws", "ssm", "start-session", "--target", instance_id, "--region", region]
+def ssm_command(instance_id, region, document=""):
+    """The session document (topology shell.document) starts bash; without one, AWS's default (sh)."""
+    cmd = ["aws", "ssm", "start-session", "--target", instance_id, "--region", region]
+    return cmd + (["--document-name", document] if document else [])
 
 
 def bridge(ws, argv, env, on_line, clock=time.monotonic, max_session=MAX_SESSION, idle_limit=IDLE_LIMIT):

@@ -133,7 +133,7 @@ class Routes(unittest.TestCase):
         cls.A = A
 
     def setUp(self):
-        self.A.CFG["shell"] = {"tag": "lab"}
+        self.A.CFG["shell"] = {"tag": "lab", "document": "PanelShell-lab"}
         self.A._shell_targets.update(ts=time.time(), list=[{"id": "i-0123456789abcdef0", "name": "web1", "ip": "10.15.0.11",
                                                              "az": "az-1", "role": "WordPress"}])
 
@@ -162,6 +162,12 @@ class Routes(unittest.TestCase):
         self.assertNotIn(b'href="/shell"', self.A.app.test_client().get("/login", base_url="https://panel.local").data)
         self.A.CFG["shell"] = {}
         self.assertEqual(self.get(self.client(shell=True), "/shell").status_code, 404)
+
+    def test_sign_in_page_carries_no_vendor_branding(self):
+        r = self.A.app.test_client().get("/login", base_url="https://panel.local")
+        self.assertNotIn(b"Palo Alto Networks", r.data)
+        self.assertNotIn(b"/brand/logo", r.data)
+        self.assertEqual(self.A.app.test_client().get("/brand/logo-dark.svg", base_url="https://panel.local").status_code, 404)
 
     def test_web_targets_card(self):
         self.A.CFG["web"] = {"web1": {"url": "https://web1.example.test/", "what": "WordPress", "login": "/wp-admin/"}}
@@ -192,7 +198,8 @@ class Routes(unittest.TestCase):
         out, br = self.ws_call()
         br.assert_called_once()
         argv, env = br.call_args[0][1], br.call_args[0][2]
-        self.assertEqual(argv, ["aws", "ssm", "start-session", "--target", "i-0123456789abcdef0", "--region", "eu-central-1"])
+        self.assertEqual(argv, ["aws", "ssm", "start-session", "--target", "i-0123456789abcdef0", "--region", "eu-central-1",
+                                "--document-name", "PanelShell-lab"])     # bash, not the default sh
         self.assertFalse([k for k in env if k.startswith("PANEL_")])          # panel secrets stay out
         self.assertIn("session ended", out)
         for kw, text in (({"origin": "https://evil.test"}, "not allowed"), ({"shell": False}, "not allowed"),

@@ -966,20 +966,25 @@ threat log for that destination.
   (xterm.js over a WebSocket) on the hosts tagged `PanelShell=<prefix>`: both panel hosts and,
   with `enable_web_targets`, web1-web4. Behind it is an AWS Session Manager session (`aws ssm
   start-session` in a pseudo-terminal on the panel host), so nothing listens on SSH and either
-  panel host can open a shell on any tagged host. The session runs as `ssm-user`, which may use
-  `sudo`. The tab is shown to every signed-in user; the page says when the sign-in lacks the
+  panel host can open a shell on any tagged host. The session runs as `ssm-user` in a `bash`
+  login shell (the module's own Session Manager document `PanelShell-<prefix>`, shell profile
+  `exec bash -l`), which may use `sudo`. The page draws the tagged hosts on a diagram (firewall
+  pair, Transit Gateway, management VPC, web spoke): a click opens the terminal. The terminal can
+  be maximized, opened in its own browser tab (`/shell/t/<instance-id>`), reconnected after it
+  ends, and themed (colours, font size; kept in the browser's local storage). The tab is shown to every signed-in user; the page says when the sign-in lacks the
   permission (membership is read at sign-in: sign out and in after being added). Who: members of the AD group `panel-shell` (`PANEL_SHELL_USERS=... bash
   scripts/panel-setup.sh ad`; the group alone does not grant sign-in), with a sign-in in the last
   30 minutes; at most 2 shells per user and 4 per panel host; a session ends after 15 minutes
   without input or after 2 hours. The audit log gets `shell_start`, every typed line
   (`shell_input`; a line edited with arrow keys or Tab is marked `edited`, since its final text
   cannot be reconstructed) and `shell_end`. IAM: `ssm:StartSession` only on instances with that
-  tag and the default shell document. xterm.js (MIT) and the Session Manager plugin are fetched at
+  tag and that document. xterm.js (MIT) and the Session Manager plugin are fetched at
   boot, pinned by hash; the ALB idle timeout is 3600 s for the WebSocket. Anyone in the group is
   root on those hosts, so keep the group small and narrow `panel_alb_ingress_cidrs`.
-- **Logo (optional, kept out of the repo).** The panel header, the sign-in page and both PDFs show
+- **Logo (optional, kept out of the repo).** The panel header (after sign-in) and both PDFs show
   the official Palo Alto Networks logo when `panel_logo_file` points at it; otherwise the text
-  "Palo Alto Networks". Download the logo yourself from the Brand Center
+  "Palo Alto Networks". The sign-in page carries no vendor branding, and the logo is served only
+  to a signed-in session. Download the logo yourself from the Brand Center
   (paloaltonetworks.com/company/brand → *Palo Alto Networks Logos* → .svg), take
   `RGB/SVG/panw_RGB_Logo_Positive.svg` (the variant for light backgrounds) and keep it outside
   the repository, e.g. `~/.config/aws_ha_scm/`; then `panel_logo_file =
@@ -1243,6 +1248,8 @@ in, and opens a terminal on each host.
 
 - `bash scripts/web-floating-ip.sh status` -> OK; `dig +short web1.<zone>` = root output
   `web_targets.public_ip`.
+- `curl -sI http://web1.<zone>/` -> 301 to `https://web1.<zone>/` (the edge answers plain HTTP
+  only with a redirect, plus HSTS on HTTPS; a request for an unknown host name is sent to web1).
 - `curl -sI https://web2.<zone>/` -> 200 with the Let's Encrypt chain; the traffic log shows rule
   `inbound-web` with the client's public address, NAT `inbound-web-dnat`, and with step 4 the
   session flagged as decrypted (decryption log: `decrypt-web-inbound`, success).

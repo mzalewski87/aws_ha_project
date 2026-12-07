@@ -217,7 +217,7 @@ resource "aws_ssm_parameter" "topology" {
     ga_arn = var.ga_arn
     fw_ips = var.fw_mgmt_ips
     }, var.fvp_demo_target == "" ? {} : { fvp = { enabled = true, target = var.fvp_demo_target, port = 80, tv_secret = aws_secretsmanager_secret.threatvault[0].name } },
-    var.web_shell ? { shell = { tag = var.name_prefix } } : {},
+    var.web_shell ? { shell = { tag = var.name_prefix, document = aws_ssm_document.shell[0].name } } : {},
   length(var.web_sites) > 0 ? { web = var.web_sites } : {}))
   tags = var.tags
 }
@@ -231,6 +231,40 @@ resource "aws_secretsmanager_secret" "threatvault" {
   description             = "Threat Vault API key for the admin panel's FVP cloud reports (set with scripts/panel-threatvault-key.sh)."
   recovery_window_in_days = 0
   tags                    = var.tags
+}
+
+# Web shell session document: like the default SSM-SessionManagerRunShell, but the session starts
+# bash as a login shell in the home directory instead of plain sh. Own document, so the account's
+# Session Manager preferences stay untouched. Names starting with "aws" are reserved, hence the
+# prefix at the end.
+resource "aws_ssm_document" "shell" {
+  count           = var.web_shell ? 1 : 0
+  name            = "PanelShell-${var.name_prefix}"
+  document_type   = "Session"
+  document_format = "JSON"
+  content = jsonencode({
+    schemaVersion = "1.0"
+    description   = "Admin panel web shell: bash login shell"
+    sessionType   = "Standard_Stream"
+    inputs = {
+      s3BucketName                = ""
+      s3KeyPrefix                 = ""
+      s3EncryptionEnabled         = true
+      cloudWatchLogGroupName      = ""
+      cloudWatchEncryptionEnabled = true
+      cloudWatchStreamingEnabled  = false
+      kmsKeyId                    = ""
+      runAsEnabled                = false
+      runAsDefaultUser            = ""
+      idleSessionTimeout          = "20"
+      maxSessionDuration          = ""
+      shellProfile = {
+        windows = ""
+        linux   = "cd ~ && exec bash -l"
+      }
+    }
+  })
+  tags = var.tags
 }
 
 # Web shell: Session Manager sessions ONLY on instances tagged PanelShell=<prefix> (the panel hosts
@@ -252,9 +286,9 @@ resource "aws_iam_role_policy" "shell" {
       {
         Effect = "Allow"
         Action = ["ssm:StartSession"]
-        # Account-scoped: the default shell document is an account-owned copy, so the ARN carries
-        # the account id (the AWS-owned form "...::document/..." was refused live: AccessDenied).
-        Resource = ["arn:aws:ssm:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:document/SSM-SessionManagerRunShell"]
+        # Only the panel's own session document (bash). Account-scoped ARN: the AWS-owned form
+        # "...::document/..." was refused live (AccessDenied).
+        Resource = [aws_ssm_document.shell[0].arn]
       },
       {
         Effect   = "Allow"

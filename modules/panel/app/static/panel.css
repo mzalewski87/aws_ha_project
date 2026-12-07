@@ -225,3 +225,54 @@ p.actions { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem; }
 .shell-targets button.target:hover:not([disabled]) { border-color: var(--brand); background: var(--brand-soft); }
 .shell-targets button.target span { font-size: .8rem; font-weight: 400; }
 .shell-card #term { height: 62vh; min-height: 320px; background: #141414; border-radius: 8px; padding: .5rem; }
+
+/* ---- web shell: host diagram, terminal toolbar, maximized / stand-alone terminal ---- */
+details.host-list { margin-top: .4rem; }
+details.host-list summary { cursor: pointer; color: var(--muted); font-size: .85rem; }
+.shell-map { margin: .6rem 0 .2rem; }
+.map-svg { width: 100%; height: auto; display: block; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+.map-svg .vpc { fill: var(--soft); stroke: var(--line); stroke-width: 1.5; }
+.map-svg .vpc.web { stroke-dasharray: 0; fill: color-mix(in srgb, var(--brand-soft) 55%, var(--card)); stroke: color-mix(in srgb, var(--brand) 35%, var(--line)); }
+.map-svg .vtitle { font-size: 13px; font-weight: 700; fill: var(--muted); letter-spacing: .02em; }
+.map-svg .fbox { fill: var(--card); stroke: var(--line); stroke-width: 1.5; }
+.map-svg .fw .fbox { fill: var(--ink); stroke: var(--brand); stroke-width: 2.5; }
+.map-svg .fw .ftitle, .map-svg .fw .fsub { fill: #fff; }
+.map-svg .fw .fsub { opacity: .75; }
+.map-svg .inet .fbox { stroke-dasharray: 5 4; }
+.map-svg .ftitle { font-size: 14px; font-weight: 700; fill: var(--fg); }
+.map-svg .fsub { font-size: 11px; fill: var(--muted); }
+.map-svg .dot-live { fill: var(--live); }
+.map-svg .link { fill: none; stroke: var(--idle); stroke-width: 2; }
+.map-svg .link.hot { stroke: var(--brand); stroke-width: 2.5; stroke-dasharray: 7 5; animation: flow 1.4s linear infinite; }
+.map-svg .link.cold { stroke-dasharray: 3 4; }
+.map-svg .link.inner { stroke: color-mix(in srgb, var(--brand) 45%, var(--idle)); }
+.map-svg .llabel { font-size: 11px; fill: var(--muted); font-weight: 600; }
+@keyframes flow { to { stroke-dashoffset: -24; } }
+@media (prefers-reduced-motion: reduce) { .map-svg .link.hot { animation: none; } }
+.map-svg .hbox { fill: var(--card); stroke: var(--line); stroke-width: 1.5; transition: stroke .15s, fill .15s; }
+.map-svg .hbar { fill: var(--idle); }
+.map-svg .hname { font-size: 14px; font-weight: 700; fill: var(--fg); }
+.map-svg .hrole { font-size: 11.5px; fill: var(--muted); }
+.map-svg .hip { font-size: 11px; fill: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.map-svg .hgo { font-size: 12px; font-weight: 700; fill: var(--idle); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.map-svg .hnode.on { cursor: pointer; }
+.map-svg .hnode.on:hover .hbox, .map-svg .hnode.on:focus .hbox { stroke: var(--brand); fill: var(--brand-soft); }
+.map-svg .hnode.on:hover .hgo, .map-svg .hnode.on:focus .hgo { fill: var(--brand); }
+.map-svg .hnode.on .hbar { fill: var(--brand); }
+.map-svg .hnode:focus { outline: none; }
+.map-svg .hnode.active .hbox { stroke: var(--live); stroke-width: 2.5; }
+.map-svg .hnode.active .hbar { fill: var(--live); }
+.term-bar { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; margin-bottom: .5rem; }
+.term-bar #shell-title { font-size: 1.05rem; }
+.term-tools { margin-left: auto; display: flex; align-items: center; gap: .3rem; flex-wrap: wrap; }
+.term-tools .mini-l { font-size: .8rem; color: var(--muted); display: inline-flex; align-items: center; gap: .25rem; margin: 0; }
+.term-tools select { padding: .25rem .4rem; margin: 0; font-size: .82rem; }
+.term-tools button.mini { padding: .3rem .7rem; margin: 0; font-size: .85rem; }
+.shell-card #term { height: 62vh; min-height: 320px; border-radius: 8px; padding: .5rem; box-sizing: border-box; }
+.shell-card.max { position: fixed; inset: 0; z-index: 50; margin: 0; border-radius: 0; display: flex; flex-direction: column; }
+.shell-card.max #term { flex: 1; height: auto; }
+body.term-maxed { overflow: hidden; }
+body.term-only { margin: 0; background: var(--ink); }
+body.term-only .shell-card { margin: 0; border-radius: 0; border: 0; min-height: 100vh; display: flex; flex-direction: column; box-sizing: border-box; }
+body.term-only .shell-card #term { flex: 1; height: auto; }
+body.term-only #term-tab { display: none; }
