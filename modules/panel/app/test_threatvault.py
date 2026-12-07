@@ -125,6 +125,11 @@ class Fetch(unittest.TestCase):
         self.assertEqual(svc["payload"], {"body": "example body"})
         self.assertEqual(tv.summarize(LIVE_BODY["data"])["report_id"], RID)  # a still-wrapped report too
 
+    def test_detection_time_units(self):
+        for ts in (1796466353, 1796466353000, 1796466353000000, 1796466353000000000):
+            self.assertEqual(tv._when(ts), "2026-12-05 10:25:53 UTC")
+        self.assertEqual(tv._when("n/a"), "n/a")
+
     def test_no_report_yet(self):
         self.assertEqual(tv.fetch_report("k", RID, Http(Resp(200, {"success": True, "data": []})))[0], None)
         self.assertEqual(tv.fetch_report("k", RID, Http(Resp(404)))[0], None)

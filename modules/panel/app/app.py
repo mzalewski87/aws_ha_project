@@ -1344,13 +1344,13 @@ def fvp_atp_pcap(run_id, idx):
     rid = tv.cloud_report_id(entry)
     key, _ = threat_vault_key()
     if not rid or not key:
-        abort(404)
+        return Response("No Cloud Report ID or no Threat Vault API key.", status=404, mimetype="text/plain")
     try:
         data, _ = tv.fetch_pcap(key, rid, requests)
     except tv.TVError as exc:
         return Response(str(exc), status=502, mimetype="text/plain")
     if not data:
-        abort(404)
+        return Response("Threat Vault keeps no sample capture for this report.", status=404, mimetype="text/plain")
     audit("fvp_atp_pcap", run=run_id, entry=idx, size=len(data))
     return Response(data, mimetype="application/vnd.tcpdump.pcap", headers={
         "Content-Disposition": f'attachment; filename="{_fname(run_id, entry, idx, "pcap", "atp-sample")}"',

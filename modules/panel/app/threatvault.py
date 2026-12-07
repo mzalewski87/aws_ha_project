@@ -170,13 +170,14 @@ def _families(items):
 
 
 def _when(ts):
-    """Epoch seconds or milliseconds -> 'YYYY-MM-DD HH:MM:SS UTC' ('' if not a number)."""
+    """Epoch seconds, ms, us or ns -> 'YYYY-MM-DD HH:MM:SS UTC'. The live FVP report gives
+    detection_ts in nanoseconds (2026-12-07)."""
     import time
     try:
         t = float(ts)
     except (TypeError, ValueError):
         return _s(ts)
-    if t > 1e12:
+    while t > 1e11:          # beyond year 5138 in seconds: a finer unit
         t /= 1000.0
     return time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(t)) if t > 0 else ""
 
