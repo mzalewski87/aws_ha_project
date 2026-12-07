@@ -349,6 +349,7 @@ module "panel" {
   gp_portal_fqdn = var.panel_gp_fqdn
   # Same address as module.spoke1_app's private_ip (a literal, not a reference: see topology).
   fvp_demo_target = var.panel_fvp_demo ? cidrhost(local.spoke1_subnets["workload"].cidrs[0], 10) : ""
+  logo_svg        = var.panel_logo_svg
 
   tags = var.tags
 

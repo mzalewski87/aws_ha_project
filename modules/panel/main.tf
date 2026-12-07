@@ -259,10 +259,12 @@ locals {
     for f in fileset("${path.module}/app", "**") : f => file("${path.module}/app/${f}")
     if !startswith(basename(f), "test_") && length(regexall("\\.(py|js|css)$", f)) > 0
   }
-  fvp_files         = [for f in keys(local.app_files) : f if startswith(f, "fvp_") || f == "threatvault.py"]
-  app_bundle        = base64gzip(jsonencode({ for f, c in local.app_files : f => c if !startswith(f, "static/") && !contains(local.fvp_files, f) }))
-  app_fvp_bundle    = base64gzip(jsonencode({ for f, c in local.app_files : f => c if contains(local.fvp_files, f) }))
-  app_static_bundle = base64gzip(jsonencode({ for f, c in local.app_files : f => c if startswith(f, "static/") }))
+  fvp_files      = [for f in keys(local.app_files) : f if startswith(f, "fvp_") || f == "threatvault.py"]
+  app_bundle     = base64gzip(jsonencode({ for f, c in local.app_files : f => c if !startswith(f, "static/") && !contains(local.fvp_files, f) }))
+  app_fvp_bundle = base64gzip(jsonencode({ for f, c in local.app_files : f => c if contains(local.fvp_files, f) }))
+  # The optional logo (var.logo_svg, supplied from outside the repo) rides with the static files.
+  app_static_bundle = base64gzip(jsonencode(merge({ for f, c in local.app_files : f => c if startswith(f, "static/") },
+  var.logo_svg == "" ? {} : { "brand/logo.svg" = var.logo_svg })))
 }
 
 # Failover runs (progress + history), shared by both hosts.

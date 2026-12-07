@@ -322,6 +322,11 @@ variable "panel_fvp_demo" {
   type        = bool
   default     = false
 }
+variable "panel_logo_svg" {
+  description = "Contents of the official Palo Alto Networks logo (SVG) for the panel and its PDFs; empty = text."
+  type        = string
+  default     = ""
+}
 variable "panel_ga_arn" {
   description = "Global Accelerator ARN for the panel's topology view (empty = none)."
   type        = string

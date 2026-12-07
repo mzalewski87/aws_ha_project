@@ -93,7 +93,10 @@
       dl.appendChild(dd);
     });
     box.appendChild(dl);
-    var dlb = h('button', {type: 'button'}, 'Download event report (JSON)');
+    var acts = h('p', {'class': 'actions'});
+    acts.appendChild(h('a', {'class': 'button', href: '/fvp/report/' + encodeURIComponent(r.id) + '/' +
+                             r.logs.indexOf(l) + '.pdf'}, 'Download event report (PDF)'));
+    var dlb = h('button', {type: 'button', 'class': 'ghost'}, 'Event data (JSON)');
     dlb.addEventListener('click', function () {
       var doc = {run: {started: when(r.started), user: r.user, target: r.target, firewall: r.firewall,
                        steps: r.steps, send: r.send}, event: l};
@@ -102,9 +105,8 @@
       a.click();
       setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
     });
-    box.appendChild(dlb);
-    box.appendChild(h('a', {'class': 'button', href: '/fvp/report/' + encodeURIComponent(r.id) + '/' +
-                            r.logs.indexOf(l) + '.pdf'}, 'Download PDF report'));
+    acts.appendChild(dlb);
+    box.appendChild(acts);
     box.appendChild(cloudBox(r, r.logs.indexOf(l), l));
     return box;
   }
@@ -225,7 +227,7 @@
         ' · ' + (d.checks || 1) + (d.checks === 1 ? ' check' : ' checks') + ' · waiting ' + secs + ' s' +
         (d.age !== null && d.age !== undefined ? ' · the demo run started ' + d.age + ' s ago' : '')));
       if (d.gaveUp) {
-        var retry = h('button', {type: 'button'}, 'Check again');
+        var retry = h('button', {type: 'button', 'class': 'ghost'}, 'Check again');
         retry.addEventListener('click', function () { load(r, i, false, el); });
         el.appendChild(retry);
       }
@@ -234,7 +236,7 @@
     if (d.status !== 'ok') {
       el.appendChild(h('p', {'class': d.status === 'error' ? 'err' : 'muted'}, d.message || d.status));
       if (d.status === 'error') {
-        var again = h('button', {type: 'button'}, 'Check again');
+        var again = h('button', {type: 'button', 'class': 'ghost'}, 'Check again');
         again.addEventListener('click', function () { load(r, i, false, el); });
         el.appendChild(again);
       }
@@ -345,31 +347,64 @@
       });
       el.appendChild(t);
     }
-    var acts = h('p');
-    acts.appendChild(h('a', {'class': 'button', href: base(r, i) + '.json'}, 'Download cloud report (JSON)'));
+    var acts = h('p', {'class': 'actions'});
+    acts.appendChild(h('a', {'class': 'button', href: base(r, i) + '.pdf'}, 'Download cloud report (PDF)'));
+    acts.appendChild(h('a', {'class': 'button ghost', href: base(r, i) + '.json'}, 'Raw report (JSON)'));
     if (META.operator) {
-      acts.appendChild(h('a', {'class': 'button', href: base(r, i) + '.pcap'}, 'Download sample (PCAP)'));
-      var rf = h('button', {type: 'button'}, 'Ask Threat Vault again');
+      acts.appendChild(h('a', {'class': 'button ghost', href: base(r, i) + '.pcap'}, 'Sample (PCAP)'));
+      var rf = h('button', {type: 'button', 'class': 'ghost'}, 'Ask Threat Vault again');
       rf.addEventListener('click', function () { load(r, i, true, el); });
       acts.appendChild(rf);
     }
     el.appendChild(acts);
   }
 
-  function drawRun(r) {
-    var box = h('div', {'class': 'card'});
-    var cls = r.status === 'done' ? (r.logs && r.logs.length ? 'ok' : 'err') : (r.status === 'running' ? '' : 'err');
-    box.appendChild(h('p', {'class': cls}, when(r.started) + ' · ' + r.user + ' · ' + r.status +
-      ' · target ' + r.target + (r.threat_id ? ' · expected threat id ' + r.threat_id : '') +
+  // Runs: the newest (and any running one) is unfolded, older ones fold into a one-line summary that
+  // opens on click. A choice the user made is kept across redraws.
+  var expanded = {};  // run id -> true / false
+  function isOpen(r, idx) { return expanded[r.id] !== undefined ? expanded[r.id] : (idx === 0 || r.status === 'running'); }
+  function blockedAction(a) { return /reset|drop|deny|block/.test(a || ''); }
+  function runState(r) {
+    if (r.status === 'running') return ['running', 'running'];
+    if (r.status === 'done') return r.logs && r.logs.length ? ['detected', 'done'] : ['no log entry', 'failed'];
+    return [r.status || 'unknown', 'failed'];
+  }
+
+  function runHead(r, opened) {
+    var head = h('button', {type: 'button', 'class': 'run-head', 'aria-expanded': String(opened),
+                            title: opened ? 'Fold this run' : 'Show this run'});
+    head.appendChild(h('span', {'class': 'chev', 'aria-hidden': 'true'}, opened ? '▾' : '▸'));
+    head.appendChild(h('span', {'class': 'run-when'}, when(r.started)));
+    var stt = runState(r);
+    head.appendChild(h('span', {'class': 'badge ' + stt[1]}, stt[0]));
+    var l = (r.logs || [])[0];
+    head.appendChild(h('span', {'class': 'run-threat'}, l ? (l.threatid || 'threat') + (l.tid ? ' (' + l.tid + ')' : '') :
+      (r.status === 'running' ? 'sending the demo session…' : '–')));
+    if (l && l.action) head.appendChild(h('span', {'class': 'pill ' + (blockedAction(l.action) ? 'bad' : 'warn')}, l.action));
+    if (r.logs && r.logs.length > 1) head.appendChild(h('span', {'class': 'muted'}, '+' + (r.logs.length - 1) + ' more'));
+    head.appendChild(h('span', {'class': 'muted run-who'}, r.user + (r.firewall ? ' · ' + r.firewall : '')));
+    head.addEventListener('click', function () { expanded[r.id] = !opened; render(); });
+    return head;
+  }
+
+  function drawRun(r, idx) {
+    var opened = isOpen(r, idx);
+    var box = h('div', {'class': 'card run ' + (opened ? 'open' : 'folded')});
+    box.appendChild(runHead(r, opened));
+    if (!opened) return box;
+    box.appendChild(h('p', {'class': 'muted'}, 'Target ' + r.target + (r.threat_id ? ' · expected threat id ' + r.threat_id : '') +
       (r.firewall ? ' · firewall ' + r.firewall : '')));
-    var ol = h('ol');
+    var ol = h('ol', {'class': 'timeline'});
     (r.steps || []).forEach(function (st) {
-      ol.appendChild(h('li', {'class': st.ok === true ? 'ok' : (st.ok === false ? 'err' : '')}, '+' + st.t + ' s  ' + st.msg));
+      var li = h('li', {'class': st.ok === true ? 'ok' : (st.ok === false ? 'err' : '')});
+      li.appendChild(h('span', {'class': 't'}, '+' + st.t + ' s'));
+      li.appendChild(document.createTextNode(st.msg));
+      ol.appendChild(li);
     });
     box.appendChild(ol);
     if (r.logs && r.logs.length) {
       var wrap = h('div', {'class': 'scroll'});
-      var t = h('table', {'class': 'hist'});
+      var t = h('table', {'class': 'hist grid'});
       var tr = h('tr');
       COLS.forEach(function (c) { tr.appendChild(h('th', {}, c[1])); });
       tr.appendChild(h('th', {}, 'Cloud report'));
@@ -388,7 +423,7 @@
       wrap.appendChild(t);
       box.appendChild(wrap);
       if (open[r.id] !== undefined && r.logs[open[r.id]]) box.appendChild(eventView(r, r.logs[open[r.id]]));
-      else box.appendChild(h('p', {'class': 'muted'}, 'Click an entry for the attack chain, every field and a report.'));
+      else box.appendChild(h('p', {'class': 'muted'}, 'Click an entry for the attack chain, every field and the reports.'));
     }
     return box;
   }
@@ -398,7 +433,10 @@
     var el = $('fvp-runs');
     clear(el);
     if (!last.length) el.appendChild(h('p', {'class': 'muted'}, 'No runs yet.'));
-    last.forEach(function (r) { el.appendChild(drawRun(r)); });
+    last.forEach(function (r, idx) {
+      if (idx === 1) el.appendChild(h('p', {'class': 'older'}, 'Earlier runs (' + (last.length - 1) + ')'));
+      el.appendChild(drawRun(r, idx));
+    });
   }
 
   function poll() {

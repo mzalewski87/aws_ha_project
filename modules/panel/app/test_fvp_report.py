@@ -28,6 +28,11 @@ ENTRY = {"receive_time": "2026/12/05 01:20:41", "time_generated": "2026/12/05 01
          "sessionid": "1070", "device_name": "fw-test", "reports": {"cloud_reportid": "ab" * 32}}
 
 
+# A made-up two-shape logo (never the real one: the official file stays outside the repo).
+LOGO = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 40"><style>.a{fill:#fa582d}.b{fill:#141414}</style>'
+        '<rect class="a" x="0" y="0" width="30" height="40"/><path class="b" d="M40 0h60v40H40z"/></svg>')
+
+
 @unittest.skipUnless(HAVE, "reportlab/flask not installed")
 class Report(unittest.TestCase):
     def setUp(self):
@@ -45,14 +50,15 @@ class Report(unittest.TestCase):
 
     def test_blocked_event(self):
         t = self.text(RUN, ENTRY)
-        for s in ("BLOCKED - reset-both", "Example Pre-Disclosure Exploit", "999999", "panel-fvp-demo",
+        for s in ("BLOCKED", "action: reset-both", "Example Pre-Disclosure Exploit", "999999", "panel-fvp-demo",
                   "10.11.30.55:40312 -> 10.12.0.10:80", "ab" * 32, "Attack chain", "Demo run",
                   "never reaches the server", "2026-12-05 10:21 UTC", "Run started 2026-12-05 10:20:39 UTC"):
             self.assertIn(s, t)
 
     def test_alert_event_is_detected_not_blocked(self):
         t = self.text(RUN, {**ENTRY, "action": "alert"})
-        self.assertIn("DETECTED - alert", t)
+        self.assertIn("DETECTED", t)
+        self.assertIn("action: alert", t)
         self.assertNotIn("never reaches the server", t)
 
     def test_sparse_entry_and_non_latin1(self):
@@ -78,6 +84,51 @@ class Report(unittest.TestCase):
                   "Example description.", "signature released 2026-11-01", "Payload seen by the cloud: body (12 chars)"):
             self.assertIn(s, t)
         self.assertNotIn("example body", t)      # payload bytes stay in the JSON download
+
+    def atp_text(self, summary, **kw):
+        pdf = self.r.build_atp_pdf(RUN, ENTRY, {"status": "ok", "summary": summary, "report_id": "ab" * 32,
+                                                "fetched": STARTED + 300, **kw}, "tester (operator)",
+                                   now=STARTED + 400, compress=False)
+        self.assertTrue(pdf.startswith(b"%PDF-"))
+        t = re.sub(r"\)\s*Tj\s*\(", "", pdf.decode("latin-1"))
+        t = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), t)
+        return t.replace("\\(", "(").replace("\\)", ")")
+
+    def test_threat_vault_pdf_live_shape(self):
+        import threatvault
+        from test_threatvault import LIVE_BODY
+        t = self.atp_text(threatvault.summarize(LIVE_BODY["data"]), cached=True)
+        for s in ("CLOUD ANALYSIS REPORT", "MALICIOUS", "Pre-Disclosure Vulnerability Exploit", "signature 999999",
+                  "Frontier Virtual Patching Service", "Timeline", "Cloud detection", "2026-12-05 10:25:53 UTC",
+                  "Report fetched", "Firewall and session", "Detection results", "default action reset",
+                  "About this report", "(stored copy)", "ab" * 32, "Payload seen by the cloud: body (12 chars)"):
+            self.assertIn(s, t)
+        self.assertNotIn("example body", t)       # payload bytes stay out
+        self.assertNotIn("000000000000001", t)    # and so does the serial
+
+    def test_threat_vault_pdf_example_and_sparse(self):
+        import threatvault
+        from test_threatvault import EXAMPLE
+        t = self.atp_text(threatvault.summarize(EXAMPLE))
+        for s in ("example-http", "Malware families", "91 %", "T1190 Exploit Public-Facing Application", "CVE-2026-0001"):
+            self.assertIn(s, t)
+        t = self.atp_text({})                      # an empty summary still renders
+        self.assertIn("no detection service results", t)
+
+    def test_timeline_deltas(self):
+        self.assertEqual(self.r._delta(0, 45), "+45 s")
+        self.assertEqual(self.r._delta(0, 125), "+2 min 5 s")
+        self.assertEqual(self.r._delta(0, 3725), "+1 h 2 min")
+        self.assertEqual(self.r._delta(None, 5), "")
+        self.assertEqual(self.r._epoch("2026-12-05 10:25:53 UTC"), self.r._epoch("2026-12-05T02:25:53-08:00"))
+        self.assertIsNone(self.r._epoch("n/a"))
+
+    def test_logo_is_drawn_as_vectors(self):
+        import brand
+        logo = brand.load(LOGO)
+        pdf = self.r.build_pdf(RUN, ENTRY, now=STARTED, compress=False, logo=logo)
+        self.assertNotIn(b"Palo Alto Networks) Tj", pdf)    # the text fallback is not used
+        self.assertIn(b"Palo Alto Networks) Tj", self.r.build_pdf(RUN, ENTRY, now=STARTED, compress=False))
 
     def test_cloud_section_without_report_says_why(self):
         t = self.text(RUN, ENTRY)

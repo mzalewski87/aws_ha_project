@@ -915,11 +915,13 @@ threat log for that destination.
   with one action per severity, "Critical/High-Severity/Medium-Severity Zero-Day Exploits") and
   how each requirement is deployed; "unknown" when the read-only role may not run a check. Upload
   of the demo capture (.pcap/.pcapng) with an optional expected threat id, *Send the demo session*
-  (operators), and the runs with the matching threat-log entries. Clicking an entry opens the
+  (operators), and the runs with the matching threat-log entries: the newest run (and a running
+  one) is unfolded, older runs fold into one line each (time, result, threat, action) and open on
+  click. Clicking an entry opens the
   event view: an animated attack chain (source, firewall rule, FVP cloud over Advanced
   Forwarding, verdict, action), every log field, the cloud report id with a copy button, and two
   downloads: the event as JSON and an A4 **PDF report** (`/fvp/report/<run>/<entry>.pdf`, built on
-  the panel host with reportlab; banner with the verdict, key tiles, the attack chain as a vector
+  the panel host with reportlab; verdict card, key tiles, the attack chain as a numbered vector
   drawing, all fields, the cloud analysis report (below) and the run's steps). Runs share the
   failover lease, so a demo never runs during a failover test.
 - **Cloud analysis report (Threat Vault).** The firewall logs only the *Cloud Report ID*; the
@@ -930,7 +932,10 @@ threat log for that destination.
   Prisma Access. The panel fetches it (`POST /service/v1/atp/reports`, pan.dev/threat-vault) and
   shows it in the event view: detection services, malware families with confidence bars, MITRE
   techniques (linked to attack.mitre.org), CVE table, plus downloads of the raw JSON and, for
-  operators, the sample PCAP (`GET .../atp/reports/pcaps`). The PDF gets the same section. A
+  operators, the sample PCAP (`GET .../atp/reports/pcaps`). The event PDF gets the same section,
+  and the cloud report has an A4 PDF of its own (`/fvp/atp/<run>/<entry>.pdf`, once fetched:
+  verdict card, key tiles, a timeline session → cloud detection → report fetched, firewall and
+  session, detection results, MITRE/CVE, the full report id). A
   report is stored in the runs table after the first successful fetch (the key has a daily
   quota); *Ask Threat Vault again* (operators) refreshes it. A fresh detection's report appears
   in Threat Vault 1-2 minutes later, and until then the API answers **HTTP 500** `{"success":
@@ -952,8 +957,21 @@ threat log for that destination.
     THREAT_VAULT_API_KEY=... bash scripts/panel-threatvault-key.sh` (from `secrets.env`), so it
     never reaches Terraform state. The panel re-reads it within 5 minutes; the FVP page says
     whether it is set. The panel hosts reach the API through their normal outbound path.
+- **Logo (optional, kept out of the repo).** The panel header, the sign-in page and both PDFs show
+  the official Palo Alto Networks logo when `panel_logo_file` points at it; otherwise the text
+  "Palo Alto Networks". Download the logo yourself from the Brand Center
+  (paloaltonetworks.com/company/brand → *Palo Alto Networks Logos* → .svg), take
+  `RGB/SVG/panw_RGB_Logo_Positive.svg` (the variant for light backgrounds) and keep it outside
+  the repository, e.g. `~/.config/aws_ha_scm/`; then `panel_logo_file =
+  "~/.config/aws_ha_scm/panw_RGB_Logo_Positive.svg"` in `terraform.tfvars`. It travels with the
+  static files as `brand/logo.svg`; the panel (`brand.py`) reads only its plain shapes (paths,
+  polygons, rectangles, fills) and serves a freshly written SVG from them, with the dark lettering
+  turned white for the dark header, and draws the same shapes as vectors in the PDFs (no image
+  library on the hosts). An SVG with anything else (text, gradients, arcs, scripts) is refused
+  and the text shows instead. Changing the file replaces the panel hosts, like any code change.
 - The panel's code travels in three Secrets Manager secrets, `<prefix>-panel-app` (Python core),
-  `<prefix>-panel-fvp` (`fvp_*.py`, `threatvault.py`) and `<prefix>-panel-static` (JS/CSS): a
+  `<prefix>-panel-fvp` (`fvp_*.py`, `threatvault.py`) and `<prefix>-panel-static` (JS/CSS and the
+  optional logo): a
   secret holds at most 64 KB, and a precondition stops the apply if a bundle outgrows it.
 - MTU: EC2 hosts use jumbo frames (MSS ~8960) and the firewall interfaces have MTU 1500 without
   MSS clamping, so a server's large answer through the firewalls was dropped (seen live: HTTP to

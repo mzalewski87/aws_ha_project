@@ -96,6 +96,15 @@ variable "fvp_demo_target" {
   type        = string
   default     = ""
 }
+variable "logo_svg" {
+  description = "Contents of the official Palo Alto Networks logo (SVG, positive variant) for the header and the PDF reports. Supplied at deploy time from outside the repo (root panel_logo_file); empty = the text \"Palo Alto Networks\". It travels in the static-files secret as brand/logo.svg; the panel only re-emits its plain shapes (brand.py)."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.logo_svg == "" || (length(var.logo_svg) <= 32768 && can(regex("<svg[\\s>]", var.logo_svg)))
+    error_message = "logo_svg must be an SVG document of at most 32 KB."
+  }
+}
 variable "ga_arn" {
   description = "Global Accelerator ARN in front of the portal (topology: endpoint health per region). Empty = no GA."
   type        = string

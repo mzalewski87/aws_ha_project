@@ -33,6 +33,7 @@ from ldap3 import NTLM, Connection, Server
 from ldap3.core.exceptions import LDAPException
 from ldap3.utils.conv import escape_filter_chars
 
+import brand
 import failover_core as fo
 import fvp_core as fv
 import panel_core as core
@@ -234,24 +235,38 @@ def fw_op(ip, cmd, vsys=None, timeout=25):
     return text
 
 
-PAGE = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
-<title>Lab admin panel</title>
+PAGE = """<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>{{ title ~ ' · ' if title }}Lab admin panel</title>
 <link rel=stylesheet href="{{ url_for('static', filename='panel.css') }}">
-<style>body{font:15px system-ui;max-width:1000px;margin:2rem auto;padding:0 1rem;color:#1b1f24;background:#fff}
-@media(prefers-color-scheme:dark){body{background:#0f1318;color:#e6e9ee}input,select,button{background:#1b222b;color:#e6e9ee;border:1px solid #3a4452}}
-nav a{margin-right:1rem}.card{border:1px solid #8884;border-radius:8px;padding:1rem;margin:1rem 0}
-input,select,button{padding:.4rem .6rem;margin:.2rem 0;font:inherit}.err{color:#c0392b}.ok{color:#1e8e3e}
-code{background:#8882;padding:.1rem .3rem;border-radius:4px}table{border-collapse:collapse}td,th{padding:.3rem .8rem;border-bottom:1px solid #8884;text-align:left}</style>
-<h1>Lab admin panel</h1>
-{% if session.user %}<nav><a href="{{ url_for('home') }}">Status</a><a href="{{ url_for('simulate') }}">Policy simulation</a><a href="{{ url_for('failover') }}">Failover tests</a>{% if fvp_on %}<a href="{{ url_for('fvp') }}">FVP demo</a>{% endif %}
-<span style="float:right">{{ session.user }} · <a href="{{ url_for('logout') }}">log out</a></span></nav>{% endif %}
-{{ body|safe }}"""
+<header class=top><div class=wrap>
+<a class=brand href="{{ url_for('home') }}">{% if logo %}<img src="{{ url_for('brand_logo', variant='dark') }}" alt="Palo Alto Networks">{% else %}<span class=wordmark>Palo Alto Networks</span>{% endif %}<span class=app>Lab admin panel</span></a>
+{% if session.user %}<nav>{% for ep, label in tabs %}<a href="{{ url_for(ep) }}"{% if ep == active %} class=active aria-current=page{% endif %}>{{ label }}</a>{% endfor %}</nav>
+<div class=who><span class=avatar aria-hidden=true>{{ session.user[:1]|upper }}</span><span class=name>{{ session.user }}<small>{{ session.role }}</small></span><a href="{{ url_for('logout') }}">Log out</a></div>{% endif %}
+</div></header>
+<main class=wrap>{{ body|safe }}</main>
+<footer class=wrap>Lab admin panel · read-only PAN-OS XML API, AWS APIs and the Threat Vault API · every action is audited</footer>"""
+
+TABS = [("home", "Status"), ("simulate", "Policy simulation"), ("failover", "Failover tests")]
+TITLES = {"home": "Status", "simulate": "Policy simulation", "failover": "Failover tests", "fvp": "FVP demo", "login": "Sign in"}
+
+# Official logo, supplied at deploy time from outside the repo (root panel_logo_file); None = text.
+BRAND = brand.load_file(os.path.join(os.path.dirname(os.path.abspath(__file__)), "brand", "logo.svg"))
 
 
 def page(body_template, **ctx):
     from flask import render_template_string as rts
-    body = rts(body_template, csrf=csrf_token(), **ctx)
-    return rts(PAGE, body=body, fvp_on=fvp_enabled())
+    body = rts(body_template, csrf=csrf_token(), logo=BRAND is not None, **ctx)
+    tabs = TABS + ([("fvp", "FVP demo")] if fvp_enabled() else [])
+    return rts(PAGE, body=body, tabs=tabs, active=request.endpoint, title=TITLES.get(request.endpoint, ""),
+               logo=BRAND is not None)
+
+
+@app.get("/brand/logo-<variant>.svg")
+def brand_logo(variant):
+    """The logo re-drawn from its plain shapes (brand.py); public, the sign-in page shows it."""
+    if BRAND is None or variant not in ("light", "dark"):
+        abort(404)
+    return Response(BRAND.svg(dark=variant == "dark"), mimetype="image/svg+xml")
 
 
 @app.get("/health")
@@ -289,11 +304,12 @@ def login():
             limiter.fail(f"*|{user}")
         audit("login_failed", target=user)
         error = "Sign-in failed."
-    return page("""<form method=post class=card><input type=hidden name=csrf value="{{ csrf }}">
-<p>Sign in</p>
-<label>User<br><input name=username autocomplete=username required></label><br>
-<label>Password<br><input name=password type=password autocomplete=current-password required></label><br>
-{% if error %}<p class=err>{{ error }}</p>{% endif %}<button>Sign in</button></form>""", error=error)
+    return page("""<form method=post class="card login"><input type=hidden name=csrf value="{{ csrf }}">
+{% if logo %}<img class=login-logo src="{{ url_for('brand_logo', variant='light') }}" alt="Palo Alto Networks">{% endif %}
+<h2>Sign in</h2><p class=muted>Use your Active Directory account (member of the panel admin or operator group).</p>
+<label>User<input name=username autocomplete=username required autofocus></label>
+<label>Password<input name=password type=password autocomplete=current-password required></label>
+{% if error %}<p class=err>{{ error }}</p>{% endif %}<button class=primary>Sign in</button></form>""", error=error)
 
 
 @app.get("/logout")
@@ -319,12 +335,14 @@ def home():
             row["error"] = safe_error(exc)
         rows.append(row)
     audit("view_status")
-    return page("""<div class=card><h2>Firewalls</h2><table>
+    return page("""<div class=card><h2>Firewalls</h2><div class=scroll><table class=grid>
 <tr><th>Mgmt IP<th>Serial<th>PAN-OS<th>HA state<th>Peer<th>Config sync</tr>
-{% for r in rows %}<tr><td>{{ r.ip }}
+{% for r in rows %}<tr><td class=mono>{{ r.ip }}
 {% if r.error %}<td colspan=5 class=err>{{ r.error }}
-{% else %}<td>{{ r.get('serial') }}<td>{{ r.get('sw-version') }}<td><b>{{ r.get('state') }}</b><td>{{ r.get('peer_state') }}<td>{{ r.get('config_sync') }}{% endif %}</tr>
-{% endfor %}</table></div>""", rows=rows)
+{% else %}<td class=mono>{{ r.get('serial') }}<td>{{ r.get('sw-version') }}<td><span class="pill ha-{{ r.get('state') or 'unknown' }}">{{ r.get('state') or 'unknown' }}</span>
+<td><span class="pill ha-{{ r.get('peer_state') or 'unknown' }}">{{ r.get('peer_state') or 'unknown' }}</span>
+<td><span class="pill {{ 'ok' if r.get('config_sync') == 'synchronized' else 'warn' }}">{{ r.get('config_sync') or 'unknown' }}</span>{% endif %}</tr>
+{% endfor %}</table></div></div>""", rows=rows)
 
 
 
@@ -1302,7 +1320,7 @@ def fvp_report_pdf(run_id, idx):
     run, entry = fvp_entry(run_id, idx)
     atp = atp_report(entry)
     import fvp_report  # reportlab is only needed here
-    pdf = fvp_report.build_pdf(run, entry, f"{session['user']} ({session.get('role', '')})", atp=atp)
+    pdf = fvp_report.build_pdf(run, entry, f"{session['user']} ({session.get('role', '')})", atp=atp, logo=BRAND)
     audit("fvp_report", run=run_id, entry=idx, atp=atp["status"])
     return Response(pdf, mimetype="application/pdf", headers={
         "Content-Disposition": f'attachment; filename="{_fname(run_id, entry, idx, "pdf")}"', "Cache-Control": "no-store"})
@@ -1339,6 +1357,23 @@ def fvp_atp_json(run_id, idx):
     body = json.dumps(out["report"], indent=2, sort_keys=True)
     return Response(body, mimetype="application/json", headers={
         "Content-Disposition": f'attachment; filename="{_fname(run_id, entry, idx, "json", "atp-report")}"',
+        "Cache-Control": "no-store"})
+
+
+@app.get("/fvp/atp/<run_id>/<int:idx>.pdf")
+def fvp_atp_pdf(run_id, idx):
+    """The Threat Vault cloud analysis report as a PDF of its own (only once it was fetched)."""
+    if not logged_in():
+        abort(401)
+    run, entry = fvp_entry(run_id, idx)
+    out = atp_report(entry)
+    if out["status"] != "ok":
+        return Response(out.get("message") or "The cloud report has not been fetched yet.", status=404, mimetype="text/plain")
+    import fvp_report  # reportlab is only needed here
+    pdf = fvp_report.build_atp_pdf(run, entry, out, f"{session['user']} ({session.get('role', '')})", logo=BRAND)
+    audit("fvp_atp_report", run=run_id, entry=idx)
+    return Response(pdf, mimetype="application/pdf", headers={
+        "Content-Disposition": f'attachment; filename="{_fname(run_id, entry, idx, "pdf", "atp-report")}"',
         "Cache-Control": "no-store"})
 
 

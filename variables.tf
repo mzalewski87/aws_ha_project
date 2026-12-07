@@ -441,6 +441,16 @@ variable "panel_fvp_demo" {
   default     = false
 }
 
+variable "panel_logo_file" {
+  description = "Optional path to the official Palo Alto Networks logo (SVG, \"positive\" variant for light backgrounds) for the panel header and its PDF reports. Download it yourself from the Brand Center (paloaltonetworks.com/company/brand) and keep it OUTSIDE the repo (e.g. ~/.config/aws_ha_scm/). Empty = the plain text \"Palo Alto Networks\". Changing it replaces the panel hosts."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.panel_logo_file == "" || can(regex("\\.svg$", lower(var.panel_logo_file)))
+    error_message = "panel_logo_file must point to an .svg file (or stay empty)."
+  }
+}
+
 variable "panel_alb_ingress_cidrs" {
   description = "CIDRs allowed to reach the panel ALB (443/80). The open internet by default (the AD login is the control); narrow it to your own addresses, especially with panel_enable_failover."
   type        = list(string)
