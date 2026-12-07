@@ -163,3 +163,8 @@ output "panel_secret_arn" {
   description = "Secrets Manager ARN with the panel's read-only firewall admin login (used by scripts/panel-setup.sh)."
   value       = module.region_a.panel_secret_arn
 }
+
+output "tools_host" {
+  description = "Persistent Kali tools host in the Region A mgmt VPC (null when off). Shell: aws ssm start-session --target <instance_id>, or the panel Shell tab."
+  value       = module.region_a.tools_host
+}

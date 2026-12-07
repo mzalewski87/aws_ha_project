@@ -202,3 +202,12 @@ output "web_targets" {
     fw_untrust_eni_ids = module.firewall.untrust_eni_ids
   } : null
 }
+
+output "tools_host" {
+  description = "Persistent Kali tools host (null when off)."
+  value = var.create_tools_host ? {
+    instance_id = module.tools_host[0].instance_id
+    private_ip  = module.tools_host[0].private_ip
+    ami_id      = module.tools_host[0].ami_id
+  } : null
+}

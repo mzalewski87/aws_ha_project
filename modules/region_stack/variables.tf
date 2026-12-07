@@ -349,6 +349,21 @@ variable "web_targets_tls_key_pem" {
   sensitive   = true
   default     = ""
 }
+variable "create_tools_host" {
+  description = "Persistent Kali Linux tools host in the mgmt VPC (modules/tools_host); never replaced by Terraform."
+  type        = bool
+  default     = false
+}
+variable "tools_host_instance_type" {
+  description = "Instance size of the tools host."
+  type        = string
+  default     = "t3.large"
+}
+variable "tools_host_termination_protection" {
+  description = "EC2 termination protection on the tools host (false before a teardown)."
+  type        = bool
+  default     = true
+}
 variable "panel_web_shell" {
   description = "Web shell tab in the panel (terminal with sudo on the hosts tagged PanelShell=<name_prefix>)."
   type        = bool

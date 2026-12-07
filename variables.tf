@@ -505,3 +505,22 @@ variable "app_nlb_cloudfront_only" {
   type        = bool
   default     = true
 }
+
+###############################################################################
+# Persistent Kali tools host (optional, Region A mgmt VPC)
+###############################################################################
+variable "enable_tools_host" {
+  description = "Persistent Kali Linux tools host in the Region A mgmt VPC (nmap, masscan, wpscan, nikto, whatweb, droopescan, testssl.sh, sqlmap, ffuf, gobuster, nuclei, SecLists, Metasploit). Never replaced by Terraform (AMI/user_data changes ignored, termination protection on), unlike the panel hosts, which are rebuilt on every panel change. Needs the one-time Marketplace subscription to 'Kali Linux by Kali' (scripts/accept-marketplace-terms.sh). Access via Session Manager / the panel Shell tab (with panel_web_shell)."
+  type        = bool
+  default     = false
+}
+variable "tools_host_instance_type" {
+  description = "Instance size of the tools host (Metasploit wants 4+ GB of memory)."
+  type        = string
+  default     = "t3.large"
+}
+variable "tools_host_termination_protection" {
+  description = "EC2 termination protection on the tools host. Set to false and apply before a teardown that should remove it."
+  type        = bool
+  default     = true
+}

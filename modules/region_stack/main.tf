@@ -46,6 +46,9 @@ locals {
   create_panel  = var.create_panel && var.create_panorama && var.create_dc
   panel_subnets = local.create_panel ? { panel = { kind = "private", cidrs = [cidrsubnet(local.mg, 8, 30), cidrsubnet(local.mg, 8, 31)] } } : {}
 
+  # Persistent Kali tools host (private, NAT egress) in the mgmt VPC: /24s .40/.41.
+  tools_subnets = var.create_tools_host ? { tools = { kind = "private", cidrs = [cidrsubnet(local.mg, 8, 40), cidrsubnet(local.mg, 8, 41)] } } : {}
+
   # /24 subnets derived from each /16 (index = 3rd octet).
   security_subnets = {
     mgmt    = { kind = "private", cidrs = [cidrsubnet(local.sec, 8, 0), cidrsubnet(local.sec, 8, 1)] }
@@ -153,7 +156,7 @@ module "vpc_mgmt" {
   name_prefix = "${var.name_prefix}-mgmt"
   vpc_cidr    = local.mg
   azs         = var.azs
-  subnets     = merge(local.mgmt_subnets, local.guac_subnets, local.panel_subnets)
+  subnets     = merge(local.mgmt_subnets, local.guac_subnets, local.panel_subnets, local.tools_subnets)
   create_igw  = true
   create_nat  = true
   tags        = merge(var.tags, { Role = "management" })
@@ -501,6 +504,22 @@ module "web_targets" {
 
   tags       = var.tags
   depends_on = [module.routing]
+}
+
+# --- Persistent Kali tools host (optional) ----------------------------------
+module "tools_host" {
+  count       = var.create_tools_host ? 1 : 0
+  source      = "../tools_host"
+  name_prefix = var.name_prefix
+  region      = var.region
+
+  vpc_id                 = module.vpc_mgmt.vpc_id
+  subnet_id              = module.vpc_mgmt.subnet_ids_by_role["tools"][0]
+  instance_type          = var.tools_host_instance_type
+  termination_protection = var.tools_host_termination_protection
+  web_shell              = var.panel_web_shell
+  key_name               = local.key_name
+  tags                   = var.tags
 }
 
 # --- Spoke2 Windows DC (optional) -------------------------------------------

@@ -169,6 +169,23 @@ class Routes(unittest.TestCase):
         self.assertNotIn(b"/brand/logo", r.data)
         self.assertEqual(self.A.app.test_client().get("/brand/logo-dark.svg", base_url="https://panel.local").status_code, 404)
 
+    def test_nothing_before_sign_in_names_the_panel(self):
+        c = self.A.app.test_client()
+        r = c.get("/login", base_url="https://panel.local")
+        for word in (b"panel", b"Panel", b"Active Directory", b"PAN-OS", b"Threat Vault", b"audited", b"/static/"):
+            self.assertNotIn(word, r.data)
+        self.assertIn(b"<title>Sign in</title>", r.data)
+        self.assertIn("sid=", r.headers.get("Set-Cookie", ""))
+        self.assertIn("noindex", r.headers.get("X-Robots-Tag", ""))
+        for path in ("/static/shell.js", "/static/panel.css", "/nope"):
+            r = c.get(path, base_url="https://panel.local")
+            self.assertEqual(r.status_code, 404, path)
+            self.assertEqual(r.data, b"404 Not Found\n", path)
+        self.assertEqual(c.get("/robots.txt", base_url="https://panel.local").data, b"User-agent: *\nDisallow: /\n")
+
+    def test_static_files_after_sign_in(self):
+        self.assertEqual(self.client(shell=True).get("/static/shell.js", base_url="https://panel.local").status_code, 200)
+
     def test_web_targets_card(self):
         self.A.CFG["web"] = {"web1": {"url": "https://web1.example.test/", "what": "WordPress", "login": "/wp-admin/"}}
         try:

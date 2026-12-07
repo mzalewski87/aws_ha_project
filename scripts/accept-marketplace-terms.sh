@@ -18,6 +18,7 @@ REGION="${AWS_REGION:-eu-central-1}"
 
 VMSERIES_PC="6njl1pau431dv1qxipg63mvah"   # VM-Series BYOL product code
 PANORAMA_PC="eclz7j04vu9lf8ont8ta3n17o"   # Panorama BYOL product code
+KALI_PC="7lgvy7mt78lgoi4lant0znp5h"       # "Kali Linux by Kali" (free), only for enable_tools_host
 
 cat <<EOF
 AWS Marketplace subscription is console-only (one-time per account).
@@ -25,6 +26,7 @@ Open each link -> "Continue to Subscribe" -> "Accept Terms", then re-run this
 script. Verifying REAL subscription (run-instances --dry-run) in ${REGION}:
   VM-Series (BYOL): https://aws.amazon.com/marketplace/pp?sku=${VMSERIES_PC}
   Panorama  (BYOL): https://aws.amazon.com/marketplace/pp?sku=${PANORAMA_PC}
+  Kali Linux (free, only with enable_tools_host): https://aws.amazon.com/marketplace/pp?sku=${KALI_PC}
 
 EOF
 
@@ -58,3 +60,4 @@ check() {
 }
 check "${VMSERIES_PC}" "VM-Series BYOL" "m5.xlarge"
 check "${PANORAMA_PC}" "Panorama BYOL" "m5.4xlarge"
+check "${KALI_PC}" "Kali Linux (enable_tools_host only)" "t3.large"

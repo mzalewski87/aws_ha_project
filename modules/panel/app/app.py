@@ -29,6 +29,7 @@ import time
 
 import requests
 from flask import Flask, Response, abort, jsonify, redirect, render_template_string, request, session, url_for
+from werkzeug.exceptions import HTTPException
 from ldap3 import NTLM, Connection, Server
 from ldap3.core.exceptions import LDAPException
 from ldap3.utils.conv import escape_filter_chars
@@ -124,7 +125,14 @@ TIMEOUT_CONNECT = 3             # fail fast on an unreachable firewall (a stoppe
 
 app = Flask(__name__)
 app.secret_key = os.environ["PANEL_SESSION_SECRET"]
-app.config.update(SESSION_COOKIE_SECURE=True, SESSION_COOKIE_HTTPONLY=True,
+# Nothing before the sign-in may tell a scanner what this is: no framework cookie name, no
+# "Server: gunicorn" (gunicorn reads this module global per response), generic error pages.
+try:
+    import gunicorn.http.wsgi as _gunicorn_wsgi
+    _gunicorn_wsgi.SERVER = "web"
+except ImportError:  # unit tests / flask run
+    pass
+app.config.update(SESSION_COOKIE_NAME="sid", SESSION_COOKIE_SECURE=True, SESSION_COOKIE_HTTPONLY=True,
                   SESSION_COOKIE_SAMESITE="Strict", PERMANENT_SESSION_LIFETIME=1800,
                   MAX_CONTENT_LENGTH=fv.MAX_PCAP + 64 * 1024)  # the only upload: the FVP demo capture
 limiter = core.RateLimiter(limit=5, window=600)
@@ -153,7 +161,30 @@ def headers(resp):
     resp.headers["Content-Security-Policy"] = "default-src 'self'; style-src 'self' 'unsafe-inline'; form-action 'self'"
     resp.headers["Cache-Control"] = "no-store"
     resp.headers["Strict-Transport-Security"] = "max-age=31536000"
+    resp.headers["X-Robots-Tag"] = "noindex, nofollow"
     return resp
+
+
+@app.before_request
+def gate_static():
+    """Static files (scripts, styles) only for a signed-in session: their names and contents
+    describe the panel. The sign-in page carries its own neutral inline style."""
+    if request.endpoint == "static" and not logged_in():
+        abort(404)
+
+
+@app.errorhandler(HTTPException)
+def http_error(e):
+    """Bare status pages: Flask's default ones name the framework. A signed-in user still gets
+    the reason (e.g. which run was not found)."""
+    text = f"{e.code} {e.name}" + (f": {e.description}" if logged_in() and e.description
+                                   and not e.description.startswith("The ") else "")
+    return Response(text + "\n", status=e.code, mimetype="text/plain")
+
+
+@app.get("/robots.txt")
+def robots():
+    return Response("User-agent: *\nDisallow: /\n", mimetype="text/plain")
 
 
 def csrf_token():
@@ -245,16 +276,29 @@ def fw_op(ip, cmd, vsys=None, timeout=25):
     return text
 
 
+# Before the sign-in the page is deliberately anonymous: title "Sign in", no product name, no
+# vendor, no footer, no link to the panel's stylesheet (gated), neutral colours.
+SIGNIN_CSS = """*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;
+color:#1b1f24;background:#f4f5f7}main{max-width:380px;margin:12vh auto;padding:0 16px}
+.card{background:#fff;border:1px solid #d9dde3;border-radius:10px;padding:28px}h2{margin:0 0 18px;font-size:20px}
+label{display:block;margin:0 0 14px;color:#4b5563}input{display:block;width:100%;margin-top:4px;padding:9px 10px;
+font:inherit;border:1px solid #c9ced6;border-radius:6px}input:focus{outline:2px solid #6b7280;outline-offset:1px}
+button{width:100%;padding:10px;font:inherit;font-weight:600;color:#fff;background:#374151;border:0;border-radius:6px;
+cursor:pointer}button:hover{background:#1f2937}.err{color:#b91c1c}"""
+
 PAGE = """<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
-<title>{{ title ~ ' · ' if title }}Lab admin panel</title>
+<meta name=robots content="noindex,nofollow">
+{% if session.user %}<title>{{ title ~ ' · ' if title }}Lab admin panel</title>
 <link rel=stylesheet href="{{ url_for('static', filename='panel.css') }}">
 <header class=top><div class=wrap>
-<a class=brand href="{{ url_for('home') }}">{% if session.user %}{% if logo %}<img src="{{ url_for('brand_logo', variant='dark') }}" alt="Palo Alto Networks">{% else %}<span class=wordmark>Palo Alto Networks</span>{% endif %}{% endif %}<span class=app>Lab admin panel</span></a>
-{% if session.user %}<nav>{% for ep, label in tabs %}<a href="{{ url_for(ep) }}"{% if ep == active %} class=active aria-current=page{% endif %}>{{ label }}</a>{% endfor %}</nav>
-<div class=who><span class=avatar aria-hidden=true>{{ session.user[:1]|upper }}</span><span class=name>{{ session.user }}<small>{{ session.role }}</small></span><a href="{{ url_for('logout') }}">Log out</a></div>{% endif %}
+<a class=brand href="{{ url_for('home') }}">{% if logo %}<img src="{{ url_for('brand_logo', variant='dark') }}" alt="Palo Alto Networks">{% else %}<span class=wordmark>Palo Alto Networks</span>{% endif %}<span class=app>Lab admin panel</span></a>
+<nav>{% for ep, label in tabs %}<a href="{{ url_for(ep) }}"{% if ep == active %} class=active aria-current=page{% endif %}>{{ label }}</a>{% endfor %}</nav>
+<div class=who><span class=avatar aria-hidden=true>{{ session.user[:1]|upper }}</span><span class=name>{{ session.user }}<small>{{ session.role }}</small></span><a href="{{ url_for('logout') }}">Log out</a></div>
 </div></header>
 <main class=wrap>{{ body|safe }}</main>
-<footer class=wrap>Lab admin panel · read-only PAN-OS XML API, AWS APIs and the Threat Vault API · every action is audited</footer>"""
+<footer class=wrap>Lab admin panel · read-only PAN-OS XML API, AWS APIs and the Threat Vault API · every action is audited</footer>
+{% else %}<title>Sign in</title><style>{{ signin_css|safe }}</style>
+<main>{{ body|safe }}</main>{% endif %}"""
 
 TABS = [("home", "Status"), ("simulate", "Policy simulation"), ("failover", "Failover tests")]
 TITLES = {"home": "Status", "simulate": "Policy simulation", "failover": "Failover tests", "fvp": "FVP demo", "shell": "Shell",
@@ -269,7 +313,7 @@ def page(body_template, **ctx):
     body = rts(body_template, csrf=csrf_token(), logo=BRAND is not None, **ctx)
     tabs = TABS + ([("fvp", "FVP demo")] if fvp_enabled() else []) + ([("shell", "Shell")] if shell_visible() else [])
     return rts(PAGE, body=body, tabs=tabs, active=request.endpoint, title=TITLES.get(request.endpoint, ""),
-               logo=BRAND is not None)
+               logo=BRAND is not None, signin_css=SIGNIN_CSS)
 
 
 @app.get("/brand/logo-<variant>.svg")
@@ -318,7 +362,7 @@ def login():
         audit("login_failed", target=user)
         error = "Sign-in failed."
     return page("""<form method=post class="card login"><input type=hidden name=csrf value="{{ csrf }}">
-<h2>Sign in</h2><p class=muted>Use your Active Directory account (member of the panel admin or operator group).</p>
+<h2>Sign in</h2>
 <label>User<input name=username autocomplete=username required autofocus></label>
 <label>Password<input name=password type=password autocomplete=current-password required></label>
 {% if error %}<p class=err>{{ error }}</p>{% endif %}<button class=primary>Sign in</button></form>""", error=error)

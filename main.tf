@@ -108,6 +108,10 @@ module "region_a" {
   panel_logo_svg          = var.panel_logo_file == "" ? "" : file(pathexpand(var.panel_logo_file))
   panel_web_shell         = var.panel_web_shell
 
+  create_tools_host                 = var.enable_tools_host
+  tools_host_instance_type          = var.tools_host_instance_type
+  tools_host_termination_protection = var.tools_host_termination_protection
+
   create_web_targets       = local.web_targets_on
   web_targets_vpc_cidr     = var.web_targets_vpc_cidr
   web_targets_zone         = local.web_targets_on ? var.custom_domain_subdomain_zone : ""

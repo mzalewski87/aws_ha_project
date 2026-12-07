@@ -981,6 +981,27 @@ threat log for that destination.
   tag and that document. xterm.js (MIT) and the Session Manager plugin are fetched at
   boot, pinned by hash; the ALB idle timeout is 3600 s for the WebSocket. Anyone in the group is
   root on those hosts, so keep the group small and narrow `panel_alb_ingress_cidrs`.
+- **Panel hosts are disposable.** Both panel hosts are rebuilt (new instances, new addresses) on
+  every change to the panel code or its user_data: anything installed on them is gone after the
+  next apply. Tools belong on the tools host below.
+- **Tools host (optional, `enable_tools_host = true`).** A persistent Kali Linux host in the
+  Region A mgmt VPC (private subnet `.40.0/24`, NAT egress, no inbound rule), from the official
+  Marketplace listing "Kali Linux by Kali" (free; subscribe once per account,
+  `scripts/accept-marketplace-terms.sh` checks it). First boot installs the SSM agent, then nmap,
+  masscan, netcat, tcpdump, dig, whois, wpscan, nikto, whatweb, droopescan, testssl.sh, sqlmap,
+  ffuf, gobuster, nuclei, SecLists and Metasploit (log `/var/log/tools-install.log`, done when
+  `/var/lib/tools-host/installed` exists, ~15-25 minutes; packages that failed are listed there).
+  Terraform never replaces it: AMI and user_data changes are ignored, and EC2 termination
+  protection is on (`tools_host_termination_protection`; set it to `false` and apply before a
+  teardown). One disk, no snapshots. Shell: the panel's Shell tab (with `panel_web_shell`) or
+  `aws ssm start-session --target <root output tools_host.instance_id>`. Scans leave through the
+  NAT gateway, so against `https://web1-4.<zone>` they arrive at the firewalls like any internet
+  client. Scan only the lab's own targets.
+- **Nothing before the sign-in names the panel.** The sign-in page has the title "Sign in", no
+  product name, vendor, footer or description, and a neutral inline style; static files (scripts,
+  styles) are served only to a signed-in session; error pages are bare status lines; the session
+  cookie is `sid` and the `Server` header says `web`; `robots.txt` and `X-Robots-Tag` ask not to
+  index. The host name (`panel.<zone>`) is unchanged.
 - **Logo (optional, kept out of the repo).** The panel header (after sign-in) and both PDFs show
   the official Palo Alto Networks logo when `panel_logo_file` points at it; otherwise the text
   "Palo Alto Networks". The sign-in page carries no vendor branding, and the logo is served only

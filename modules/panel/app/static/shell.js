@@ -141,6 +141,7 @@
   function group(t) {
     var r = (t.role || '').toLowerCase(), n = (t.name || '').toLowerCase();
     if (r.indexOf('panel') === 0 || /panel-\d+$/.test(n)) return 'mgmt';
+    if (r.indexOf('tools') === 0 || /-tools$/.test(n)) return 'mgmt';
     if (r.indexOf('edge') === 0 || /-edge$/.test(n)) return 'edge';
     if (/^web\d/.test(r) || /-web\d+$/.test(n)) return 'web';
     return 'other';
@@ -159,7 +160,7 @@
     el('title', {}, g, t.name + ' · ' + (t.role || 'host') + ' · ' + t.ip + ' · ' + t.az + (usable ? '\nClick: terminal' : ''));
     el('rect', {width: w, height: h, rx: 9, 'class': 'hbox'}, g);
     el('rect', {x: 0, y: 0, width: 5, height: h, rx: 2, 'class': 'hbar'}, g);
-    el('text', {x: 14, y: 20, 'class': 'hname'}, g, t.name.replace(/^.*?-(?=(web\d+|edge|panel-\d+)$)/, ''));
+    el('text', {x: 14, y: 20, 'class': 'hname'}, g, t.name.replace(/^.*?-(?=(web\d+|edge|panel-\d+|tools)$)/, ''));
     el('text', {x: 14, y: 36, 'class': 'hrole'}, g, (t.role || 'host').replace(/^(web\d+|edge):\s*/, ''));
     el('text', {x: 14, y: 52, 'class': 'hip'}, g, t.ip);
     el('text', {x: w - 12, y: 20, 'class': 'hgo', 'text-anchor': 'end'}, g, '>_');
@@ -208,6 +209,11 @@
     line(svg, 125, 80, 125, my, 'panel ALB', 'cold');
     line(svg, 470, 186, mx + mw - 40, my, '', '');
     mg.forEach(function (t, i) { hostNode(svg, t, mx + 16 + (i % 2) * 140, my + 40 + Math.floor(i / 2) * (HH + 12), 128, HH); });
+    // panel hosts are rebuilt on every panel change; the tools host is the persistent one
+    if (mg.some(function (t) { return /panel/.test((t.role || '') + t.name); })) {
+      el('text', {x: mx + 16, y: my + mh - 26, 'class': 'fsub warn'}, svg, 'panel-N: rebuilt on every panel change,');
+      el('text', {x: mx + 16, y: my + mh - 12, 'class': 'fsub warn'}, svg, 'anything installed there is lost');
+    }
     // web spoke
     var wx = 340, wy = 230, ww = W - wx - 20, wh = 216;
     el('rect', {x: wx, y: wy, width: ww, height: wh, rx: 14, 'class': 'vpc web'}, svg);
