@@ -249,9 +249,11 @@ resource "aws_iam_role_policy" "shell" {
         Condition = { StringEquals = { "ssm:resourceTag/PanelShell" = var.name_prefix } }
       },
       {
-        Effect   = "Allow"
-        Action   = ["ssm:StartSession"]
-        Resource = ["arn:aws:ssm:${data.aws_region.current.region}::document/SSM-SessionManagerRunShell"]
+        Effect = "Allow"
+        Action = ["ssm:StartSession"]
+        # Account-scoped: the default shell document is an account-owned copy, so the ARN carries
+        # the account id (the AWS-owned form "...::document/..." was refused live: AccessDenied).
+        Resource = ["arn:aws:ssm:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:document/SSM-SessionManagerRunShell"]
       },
       {
         Effect   = "Allow"
