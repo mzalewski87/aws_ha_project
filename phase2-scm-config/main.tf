@@ -133,6 +133,11 @@ resource "scm_ethernet_interface" "trust" {
   comment       = "trust (spoke-facing / TGW)"
   layer3 = {
     ip = [{ name = "$trust_ip" }]
+    # Hosts in the VPCs use MTU 9001 and negotiate MSS 8961; the dataplane interfaces are 1500.
+    # Without clamping, every TCP segment above 1500 bytes through the firewalls (east-west,
+    # via the TGW) is dropped: handshakes and short replies pass, real responses never arrive
+    # (seen live: Kali -> Spoke 1 Apache, the 1730-byte reply vanished). MSS = MTU - 40.
+    adjust_tcp_mss = { enable = true, ipv4_mss_adjustment = 40 }
   }
   depends_on = [scm_variable.folder]
 }
