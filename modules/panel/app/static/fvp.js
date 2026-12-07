@@ -212,7 +212,7 @@
     var cols = h('div', {'class': 'cols'});
     var c1 = h('div'); c1.appendChild(h('h5', {}, 'Firewall'));
     c1.appendChild(kvList(sm.firewall, [['hostname', 'Hostname'], ['model', 'Model'], ['panos', 'PAN-OS'],
-                                        ['content', 'Content'], ['mgmt_ip', 'Management IP'], ['serial', 'Serial', 1]]));
+                                        ['content', 'Content'], ['mgmt_ip', 'Address seen by the cloud'], ['serial', 'Serial', 1]]));
     var c2 = h('div'); c2.appendChild(h('h5', {}, 'Session'));
     c2.appendChild(kvList(sm.session, [['id', 'Session ID'], ['time', 'Timestamp'], ['source', 'Source'],
                                        ['destination', 'Destination'], ['payload_type', 'Payload type']]));

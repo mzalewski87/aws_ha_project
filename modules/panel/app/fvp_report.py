@@ -166,7 +166,7 @@ def cloud_section(entry, atp, st, full):
     half = full / 2 - 4
     two = Table([[[_p("Firewall", st["key"]), _kv_table([("Hostname", fw.get("hostname"), 0), ("Model", fw.get("model"), 0),
                                                           ("PAN-OS", fw.get("panos"), 0), ("Content", fw.get("content"), 0),
-                                                          ("Management IP", fw.get("mgmt_ip"), 0)], st, half)],
+                                                          ("Address seen by the cloud", fw.get("mgmt_ip"), 0)], st, half)],
                   [_p("Session", st["key"]), _kv_table([("Session ID", ses.get("id"), 0), ("Timestamp", ses.get("time"), 0),
                                                          ("Source", ses.get("source"), 0), ("Destination", ses.get("destination"), 0),
                                                          ("Payload type", ses.get("payload_type"), 0)], st, half)]]],
