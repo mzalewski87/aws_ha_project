@@ -191,6 +191,7 @@ resource "scm_decryption_rule" "saas" {
   profile           = scm_decryption_profile.saas[0].name
   log_success       = true
   log_fail          = true
+  log_setting       = local.log_forwarding_profile
 }
 
 resource "scm_http_header_profile" "saas" {

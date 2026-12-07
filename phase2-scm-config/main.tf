@@ -22,6 +22,10 @@
 
 locals {
   folder = scm_folder.fw.name
+  # Log forwarding profile to Strata Logging Service (predefined in folder "All"). SCM applies it
+  # to security rules by default, but NOT to decryption rules: without it decryption logs stay on
+  # the firewall and never reach the SCM Log Viewer.
+  log_forwarding_profile = "Cortex Data Lake"
 }
 
 resource "scm_folder" "fw" {

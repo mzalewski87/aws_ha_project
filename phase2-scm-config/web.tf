@@ -195,4 +195,5 @@ resource "scm_decryption_rule" "web" {
   profile     = scm_decryption_profile.web[0].name
   log_success = true
   log_fail    = true
+  log_setting = local.log_forwarding_profile
 }

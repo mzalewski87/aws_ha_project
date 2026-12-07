@@ -1287,7 +1287,10 @@ in, and opens a terminal on each host.
   only with a redirect, plus HSTS on HTTPS; a request for an unknown host name is sent to web1).
 - `curl -sI https://web2.<zone>/` -> 200 with the Let's Encrypt chain; the traffic log shows rule
   `inbound-web` with the client's public address, NAT `inbound-web-dnat`, and with step 4 the
-  session flagged as decrypted (decryption log: `decrypt-web-inbound`, success).
+  session flagged as decrypted (decryption log: `decrypt-web-inbound`, success). The decryption
+  rules carry the log forwarding profile `Cortex Data Lake` explicitly: SCM adds it to security
+  rules by default but not to decryption rules, and without it decryption logs stay on the
+  firewall (`show logging-status` on a unit: the `decryption` line shows "Not Available").
 - On the edge: `sudo tail /var/log/nginx/web-targets.log` shows public client addresses.
 - `curl -s https://web3.<zone>/examples/` from outside and a known exploit pattern (e.g. a
   path-traversal string) in a query: a threat log entry appears.
