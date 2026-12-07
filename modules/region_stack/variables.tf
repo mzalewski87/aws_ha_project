@@ -322,6 +322,11 @@ variable "panel_fvp_demo" {
   type        = bool
   default     = false
 }
+variable "panel_web_shell" {
+  description = "Web shell tab in the panel (terminal with sudo on the hosts tagged PanelShell=<name_prefix>)."
+  type        = bool
+  default     = false
+}
 variable "panel_logo_svg" {
   description = "Contents of the official Palo Alto Networks logo (SVG) for the panel and its PDFs; empty = text."
   type        = string

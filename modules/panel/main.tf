@@ -216,7 +216,8 @@ resource "aws_ssm_parameter" "topology" {
     pairs  = var.pairs
     ga_arn = var.ga_arn
     fw_ips = var.fw_mgmt_ips
-  }, var.fvp_demo_target == "" ? {} : { fvp = { enabled = true, target = var.fvp_demo_target, port = 80, tv_secret = aws_secretsmanager_secret.threatvault[0].name } }))
+    }, var.fvp_demo_target == "" ? {} : { fvp = { enabled = true, target = var.fvp_demo_target, port = 80, tv_secret = aws_secretsmanager_secret.threatvault[0].name } },
+  var.web_shell ? { shell = { tag = var.name_prefix } } : {}))
   tags = var.tags
 }
 
@@ -229,6 +230,41 @@ resource "aws_secretsmanager_secret" "threatvault" {
   description             = "Threat Vault API key for the admin panel's FVP cloud reports (set with scripts/panel-threatvault-key.sh)."
   recovery_window_in_days = 0
   tags                    = var.tags
+}
+
+# Web shell: Session Manager sessions ONLY on instances tagged PanelShell=<prefix> (the panel hosts
+# themselves and, with the web targets, web1-web4), with the default shell document, and ending
+# only the role's own sessions. Describe is needed to list the tagged hosts.
+resource "aws_iam_role_policy" "shell" {
+  count = var.web_shell ? 1 : 0
+  name  = "web-shell-tagged-hosts-only"
+  role  = aws_iam_role.host.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect    = "Allow"
+        Action    = ["ssm:StartSession"]
+        Resource  = ["arn:aws:ec2:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:instance/*"]
+        Condition = { StringEquals = { "ssm:resourceTag/PanelShell" = var.name_prefix } }
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["ssm:StartSession"]
+        Resource = ["arn:aws:ssm:${data.aws_region.current.region}::document/SSM-SessionManagerRunShell"]
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["ssm:TerminateSession", "ssm:ResumeSession"]
+        Resource = ["arn:aws:ssm:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:session/*"] # session ids of an instance role do not carry a predictable prefix
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["ec2:DescribeInstances"]
+        Resource = "*"
+      }
+    ]
+  })
 }
 
 resource "aws_iam_role_policy" "topology_param" {
@@ -372,6 +408,7 @@ resource "aws_instance" "panel" {
     failover_enabled = var.enable_failover ? "1" : "0"
     runs_table       = aws_dynamodb_table.runs.name
     operator_group   = var.operator_group
+    shell_group      = var.shell_group
     gp_fqdn          = var.gp_portal_fqdn
     app_secret_ids   = "${aws_secretsmanager_secret.app.id} ${aws_secretsmanager_secret.app_fvp.id} ${aws_secretsmanager_secret.app_static.id}"
     app_sha          = sha256("${local.app_bundle}${local.app_fvp_bundle}${local.app_static_bundle}") # new code => new user_data => the hosts are replaced
@@ -385,7 +422,9 @@ resource "aws_instance" "panel" {
     create_before_destroy = true
   }
 
-  tags = merge(var.tags, { Name = "${var.name_prefix}-panel-${count.index + 1}" })
+  # PanelShell: the web shell may open a session on this host (IAM is scoped to the tag).
+  tags = merge(var.tags, { Name = "${var.name_prefix}-panel-${count.index + 1}" },
+  var.web_shell ? { PanelShell = var.name_prefix, PanelShellRole = "panel host" } : {})
 
   depends_on = [aws_secretsmanager_secret_version.panel, aws_secretsmanager_secret_version.app, aws_secretsmanager_secret_version.app_fvp,
   aws_secretsmanager_secret_version.app_static]
@@ -398,6 +437,7 @@ resource "aws_lb" "this" {
   internal                   = false
   subnets                    = var.alb_subnet_ids
   security_groups            = [aws_security_group.alb.id]
+  idle_timeout               = 3600 # web shell WebSockets (the page also sends a keep-alive every 25 s)
   drop_invalid_header_fields = true
   tags                       = var.tags
 }

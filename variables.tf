@@ -441,6 +441,12 @@ variable "panel_fvp_demo" {
   default     = false
 }
 
+variable "panel_web_shell" {
+  description = "Web shell tab in the panel: an interactive terminal with sudo on the hosts tagged for it (both panel hosts, plus web1-web4 with enable_web_targets), through AWS Session Manager. Only members of the AD group panel-shell (scripts/panel-setup.sh ad, PANEL_SHELL_USERS), with a sign-in in the last 30 minutes; every session and typed line goes to the audit log. Off by default: the panel ALB is internet-facing. Path B, needs enable_panel."
+  type        = bool
+  default     = false
+}
+
 variable "panel_logo_file" {
   description = "Optional path to the official Palo Alto Networks logo (SVG, \"positive\" variant for light backgrounds) for the panel header and its PDF reports. Download it yourself from the Brand Center (paloaltonetworks.com/company/brand) and keep it OUTSIDE the repo (e.g. ~/.config/aws_ha_scm/). Empty = the plain text \"Palo Alto Networks\". Changing it replaces the panel hosts."
   type        = string

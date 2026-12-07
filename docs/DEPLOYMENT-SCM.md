@@ -957,6 +957,20 @@ threat log for that destination.
     THREAT_VAULT_API_KEY=... bash scripts/panel-threatvault-key.sh` (from `secrets.env`), so it
     never reaches Terraform state. The panel re-reads it within 5 minutes; the FVP page says
     whether it is set. The panel hosts reach the API through their normal outbound path.
+- **Web shell (optional, `panel_web_shell = true`).** A *Shell* tab with an interactive terminal
+  (xterm.js over a WebSocket) on the hosts tagged `PanelShell=<prefix>`: both panel hosts and,
+  with `enable_web_targets`, web1-web4. Behind it is an AWS Session Manager session (`aws ssm
+  start-session` in a pseudo-terminal on the panel host), so nothing listens on SSH and either
+  panel host can open a shell on any tagged host. The session runs as `ssm-user`, which may use
+  `sudo`. Who: members of the AD group `panel-shell` (`PANEL_SHELL_USERS=... bash
+  scripts/panel-setup.sh ad`; the group alone does not grant sign-in), with a sign-in in the last
+  30 minutes; at most 2 shells per user and 4 per panel host; a session ends after 15 minutes
+  without input or after 2 hours. The audit log gets `shell_start`, every typed line
+  (`shell_input`; a line edited with arrow keys or Tab is marked `edited`, since its final text
+  cannot be reconstructed) and `shell_end`. IAM: `ssm:StartSession` only on instances with that
+  tag and the default shell document. xterm.js (MIT) and the Session Manager plugin are fetched at
+  boot, pinned by hash; the ALB idle timeout is 3600 s for the WebSocket. Anyone in the group is
+  root on those hosts, so keep the group small and narrow `panel_alb_ingress_cidrs`.
 - **Logo (optional, kept out of the repo).** The panel header, the sign-in page and both PDFs show
   the official Palo Alto Networks logo when `panel_logo_file` points at it; otherwise the text
   "Palo Alto Networks". Download the logo yourself from the Brand Center

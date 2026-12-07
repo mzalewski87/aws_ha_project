@@ -106,6 +106,7 @@ module "region_a" {
   panel_enable_failover   = var.panel_enable_failover
   panel_fvp_demo          = var.panel_fvp_demo
   panel_logo_svg          = var.panel_logo_file == "" ? "" : file(pathexpand(var.panel_logo_file))
+  panel_web_shell         = var.panel_web_shell
   panel_alb_ingress_cidrs = var.panel_alb_ingress_cidrs
   panel_ga_arn            = var.enable_global_accelerator ? module.global_accelerator[0].accelerator_arn : ""
   app_nlb_cloudfront_only = var.app_nlb_cloudfront_only

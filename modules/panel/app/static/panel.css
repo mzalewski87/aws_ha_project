@@ -218,3 +218,10 @@ ol.timeline .t { display: inline-block; min-width: 4.2rem; color: var(--muted); 
 .event h3::before { content: "\26A0"; color: var(--bad); }
 p.actions { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem; }
 .atp { border-radius: var(--radius); border-top: 3px solid var(--brand); padding: .6rem 1.1rem .8rem; }
+
+/* ---- web shell ---- */
+.shell-targets { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: .6rem; margin-top: .6rem; }
+.shell-targets button.target { flex-direction: column; align-items: flex-start; gap: .1rem; margin: 0; padding: .7rem .9rem; text-align: left; }
+.shell-targets button.target:hover:not([disabled]) { border-color: var(--brand); background: var(--brand-soft); }
+.shell-targets button.target span { font-size: .8rem; font-weight: 400; }
+.shell-card #term { height: 62vh; min-height: 320px; background: #141414; border-radius: 8px; padding: .5rem; }

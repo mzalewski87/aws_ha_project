@@ -96,6 +96,16 @@ variable "fvp_demo_target" {
   type        = string
   default     = ""
 }
+variable "web_shell" {
+  description = "Web shell tab: an interactive terminal (xterm.js over a WebSocket, AWS Session Manager behind it) with sudo on the hosts tagged PanelShell=<name_prefix> (both panel hosts, plus the web targets when they exist). Only for members of shell_group, with a sign-in in the last 30 minutes; every session and typed line is audited. Off by default: the panel ALB is internet-facing."
+  type        = bool
+  default     = false
+}
+variable "shell_group" {
+  description = "AD group (in CN=Users) whose members may open the web shell (in addition to being able to sign in)."
+  type        = string
+  default     = "panel-shell"
+}
 variable "logo_svg" {
   description = "Contents of the official Palo Alto Networks logo (SVG, positive variant) for the header and the PDF reports. Supplied at deploy time from outside the repo (root panel_logo_file); empty = the text \"Palo Alto Networks\". It travels in the static-files secret as brand/logo.svg; the panel only re-emits its plain shapes (brand.py)."
   type        = string

@@ -37,6 +37,7 @@ import brand
 import failover_core as fo
 import fvp_core as fv
 import panel_core as core
+import shell_core as sh
 import threatvault as tv
 
 CFG = {
@@ -55,6 +56,9 @@ CFG = {
     "netbios": os.environ.get("PANEL_NETBIOS", os.environ["PANEL_DOMAIN"].split(".")[0].upper()),
     "base_dn": os.environ["PANEL_BASE_DN"],
     "group": os.environ.get("PANEL_ADMIN_GROUP", "panel-admins"),
+    # Web shell (optional): members of this group may open a terminal with sudo on the hosts
+    # tagged PanelShell=<prefix>; the tag comes from the topology parameter ("shell": {"tag"}).
+    "shell_group": os.environ.get("PANEL_SHELL_GROUP", "panel-shell"),
     # Membership is checked by full DN, not by CN alone: a same-named group in another OU must
     # not grant access. scripts/panel-setup.sh creates both groups in CN=Users.
     "fw_ips": [x for x in os.environ.get("PANEL_FW_IPS", "").split(",") if x],
@@ -64,6 +68,7 @@ CFG = {
     # FVP demo: {"enabled": true, "target": "<lab server ip>", "port": 80} from the topology
     # parameter, so switching it on or off never replaces the hosts. Empty = page hidden.
     "fvp": {},
+    "shell": {},
 }
 
 # Pairs: {"a": {"label", "region", "eip_allocation_id", "public_ip", "units": {name: {ip, id,
@@ -103,14 +108,16 @@ def load_topology():
             CFG["ga_arn"] = data.get("ga_arn", "") or CFG["ga_arn"]
             CFG["fw_ips"] = list(data.get("fw_ips") or CFG["fw_ips"])
             CFG["fvp"] = data.get("fvp") or {}
+            CFG["shell"] = data.get("shell") or {}
         except Exception as exc:
             print(json.dumps({"event": "topology_param_error", "error": f"{type(exc).__name__}: {exc}"[:300]}), flush=True)
 
-for _k, _cn in (("group_dn", "group"), ("operator_group_dn", "operator_group")):
+for _k, _cn in (("group_dn", "group"), ("operator_group_dn", "operator_group"), ("shell_group_dn", "shell_group")):
     CFG[_k] = os.environ.get("PANEL_" + _k.upper(), f"CN={CFG[_cn]},CN=Users,{CFG['base_dn']}").lower()
 
 SESSION_MAX_AGE = 8 * 3600      # absolute lifetime: polling must not keep a session alive forever
 OPERATOR_FRESH_LOGIN = 3600     # disruptive actions need a sign-in within the last hour
+SHELL_FRESH_LOGIN = 1800        # a web shell (sudo) needs a sign-in within the last 30 minutes
 TIMEOUT_CONNECT = 3             # fail fast on an unreachable firewall (a stopped unit during a test)
 
 app = Flask(__name__)
@@ -175,28 +182,29 @@ def check_csrf():
 
 
 def ad_authenticate(username, password):
-    """None unless a valid AD account in the admin or operator group; then its role.
-
-    "operator" may also run the failover tests; "viewer" is read-only.
+    """(role, shell): role None unless a valid AD account in the admin or operator group, then
+    "operator" (may also run the failover tests) or "viewer" (read-only); shell True when the
+    account is also in the web-shell group (which alone grants no sign-in).
     """
     if not password:  # an empty password would be an unauthenticated bind on some servers
-        return None
+        return None, False
     server = Server(CFG["ldap_host"], port=389, connect_timeout=5)
     conn = Connection(server, user=f'{CFG["netbios"]}\\{username}', password=password,
                       authentication=NTLM, receive_timeout=8)
     try:
         if not conn.bind():
-            return None
+            return None, False
         conn.search(CFG["base_dn"], f"(sAMAccountName={escape_filter_chars(username)})", attributes=["memberOf"])
         if not conn.entries:
-            return None
+            return None, False
         groups = [str(g).lower() for g in conn.entries[0].memberOf.values]
-        return core.role_for_groups(groups, CFG["group_dn"], CFG["operator_group_dn"])
+        role = core.role_for_groups(groups, CFG["group_dn"], CFG["operator_group_dn"])
+        return role, bool(role) and CFG["shell_group_dn"] in groups
     except LDAPException:
-        return None
+        return None, False
     except Exception as exc:  # fail closed: any other bind problem is a failed sign-in, not a 500
         print(json.dumps({"event": "ldap_error", "error": f"{type(exc).__name__}: {exc}"[:200]}), flush=True)
-        return None
+        return None, False
     finally:
         conn.unbind()
 
@@ -247,7 +255,8 @@ PAGE = """<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport c
 <footer class=wrap>Lab admin panel · read-only PAN-OS XML API, AWS APIs and the Threat Vault API · every action is audited</footer>"""
 
 TABS = [("home", "Status"), ("simulate", "Policy simulation"), ("failover", "Failover tests")]
-TITLES = {"home": "Status", "simulate": "Policy simulation", "failover": "Failover tests", "fvp": "FVP demo", "login": "Sign in"}
+TITLES = {"home": "Status", "simulate": "Policy simulation", "failover": "Failover tests", "fvp": "FVP demo", "shell": "Shell",
+          "login": "Sign in"}
 
 # Official logo, supplied at deploy time from outside the repo (root panel_logo_file); None = text.
 BRAND = brand.load_file(os.path.join(os.path.dirname(os.path.abspath(__file__)), "brand", "logo.svg"))
@@ -256,7 +265,7 @@ BRAND = brand.load_file(os.path.join(os.path.dirname(os.path.abspath(__file__)),
 def page(body_template, **ctx):
     from flask import render_template_string as rts
     body = rts(body_template, csrf=csrf_token(), logo=BRAND is not None, **ctx)
-    tabs = TABS + ([("fvp", "FVP demo")] if fvp_enabled() else [])
+    tabs = TABS + ([("fvp", "FVP demo")] if fvp_enabled() else []) + ([("shell", "Shell")] if shell_visible() else [])
     return rts(PAGE, body=body, tabs=tabs, active=request.endpoint, title=TITLES.get(request.endpoint, ""),
                logo=BRAND is not None)
 
@@ -288,13 +297,14 @@ def login():
         if limiter.blocked(key) or limiter.blocked(f"{ip}|*") or limiter.blocked(f"*|{user}"):
             audit("login_blocked", target=user)
             return page("<p class=err>Too many failed attempts. Try again in a few minutes.</p>"), 429
-        role = ad_authenticate(user, request.form.get("password", "")) if user else None
+        role, shell = ad_authenticate(user, request.form.get("password", "")) if user else (None, False)
         if role:
             limiter.reset(key)
             session.clear()
             session.permanent = True
             session["user"] = user
             session["role"] = role
+            session["shell"] = shell
             session["login_at"] = time.time()
             audit("login_ok", role=role)
             return redirect(url_for("home"))
@@ -1497,6 +1507,126 @@ API key {{ meta.tv }}.{% if meta.tv != 'set' %} Put the organisation's Threat Va
 <div id=fvp-runs><p class=muted>Loading</p></div></div>
 <script type=application/json id=fvp-data>{{ meta|tojson }}</script>
 <script src="{{ url_for('static', filename='fvp.js') }}"></script>""", ready=fvp_readiness(), pcap=pcap, meta=meta, message=message)
+
+
+# ---- Web shell (optional) -------------------------------------------------------------------
+try:
+    from flask_sock import Sock
+    SOCK = Sock(app)
+except ImportError:  # the unit tests may run without it
+    SOCK = None
+SHELL_SLOTS = sh.Slots()
+_shell_targets = {"ts": 0.0, "list": []}
+VENDOR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "vendor")
+
+
+def shell_enabled():
+    load_topology()
+    return bool((CFG["shell"] or {}).get("tag"))
+
+
+def shell_visible():
+    return shell_enabled() and bool(session.get("shell"))
+
+
+def shell_fresh():
+    return time.time() - session.get("login_at", 0) <= SHELL_FRESH_LOGIN
+
+
+def shell_targets(force=False):
+    """Hosts a shell may be opened on (tag PanelShell=<prefix>, running), cached 30 s."""
+    if not force and time.time() - _shell_targets["ts"] < 30:
+        return _shell_targets["list"]
+    tag = (CFG["shell"] or {}).get("tag", "")
+    try:
+        pages = ec2_client().get_paginator("describe_instances").paginate(Filters=[
+            {"Name": "tag:PanelShell", "Values": [tag]}, {"Name": "instance-state-name", "Values": ["running"]}])
+        found = sh.targets_from([r for p in pages for r in p.get("Reservations", [])], "PanelShell", tag)
+        _shell_targets.update(ts=time.time(), list=found)
+    except Exception as exc:
+        print(json.dumps({"event": "shell_targets_error", "error": f"{type(exc).__name__}: {exc}"[:200]}), flush=True)
+    return _shell_targets["list"]
+
+
+@app.get("/shell")
+def shell():
+    gate = need_login()
+    if gate:
+        return gate
+    if not shell_enabled():
+        abort(404)
+    if not session.get("shell"):
+        audit("shell_denied", reason="not in shell group")
+        abort(403)
+    meta = {"fresh": shell_fresh(), "assets": os.path.isfile(os.path.join(VENDOR, "xterm.js")) and SOCK is not None,
+            "targets": shell_targets(), "fresh_minutes": SHELL_FRESH_LOGIN // 60,
+            "idle_minutes": sh.IDLE_LIMIT // 60, "max_hours": sh.MAX_SESSION // 3600}
+    audit("view_shell")
+    return page("""<div class=card><h2>Shell</h2>
+<p>An interactive terminal through AWS Systems Manager Session Manager: no SSH, the session runs as
+<code>ssm-user</code>, which may use <code>sudo</code> (e.g. <code>sudo -i</code>, <code>sudo dnf install</code> /
+<code>sudo apt install</code>, <code>sudo journalctl -f</code>). Every session and every line you type is written
+to the audit log. A session ends after {{ meta.idle_minutes }} minutes without input or after {{ meta.max_hours }} hours.</p>
+{% if not meta.fresh %}<p class=err><b>Sign out and sign in again to open a shell</b> (needs a sign-in within the last
+{{ meta.fresh_minutes }} minutes).</p>{% endif %}
+{% if not meta.assets %}<p class=err>The terminal components are not installed on this panel host (see the bootstrap log).</p>{% endif %}
+<div class=shell-targets id=shell-targets>{% for t in meta.targets %}
+<button type=button class="ghost target" data-id="{{ t.id }}" {{ 'disabled' if not (meta.fresh and meta.assets) }}>
+<b>{{ t.name }}</b><span class=muted>{{ t.role or 'host' }} · {{ t.ip }} · {{ t.az }}</span></button>
+{% else %}<p class=muted>No host carries the PanelShell tag of this deployment.</p>{% endfor %}</div></div>
+<div class="card shell-card" id=shell-card hidden><div class=row><h2 id=shell-title>Terminal</h2>
+<span><span id=shell-state class=pill>connecting</span> <button type=button class=ghost id=shell-close>Disconnect</button></span></div>
+<div id=term></div></div>
+<link rel=stylesheet href="{{ url_for('static', filename='vendor/xterm.css') }}">
+<script src="{{ url_for('static', filename='vendor/xterm.js') }}"></script>
+<script src="{{ url_for('static', filename='vendor/addon-fit.js') }}"></script>
+<script type=application/json id=shell-data>{{ meta|tojson }}</script>
+<script src="{{ url_for('static', filename='shell.js') }}"></script>""", meta=meta)
+
+
+def shell_ws(ws):
+    """WebSocket: bridge a Session Manager session on one tagged host to the browser."""
+    def bye(text):
+        try:
+            ws.send(f"\r\n\x1b[33m[{text}]\x1b[0m\r\n")
+        except Exception:
+            pass
+    if not logged_in() or not shell_enabled() or not session.get("shell"):
+        audit("shell_denied", reason="not allowed")
+        return bye("not allowed")
+    if not sh.origin_ok(request.headers.get("Origin", ""), request.host):
+        audit("shell_denied", reason="origin")
+        return bye("not allowed")
+    if not shell_fresh():
+        return bye(f"sign in again: a shell needs a sign-in within the last {SHELL_FRESH_LOGIN // 60} minutes")
+    try:
+        target = sh.valid_instance_id(request.args.get("target", ""))
+    except ValueError:
+        return bye("unknown host")
+    host = next((t for t in shell_targets(force=True) if t["id"] == target), None)
+    if host is None:
+        audit("shell_denied", reason="target not tagged", target=target)
+        return bye("unknown host")
+    user = session["user"]
+    if not SHELL_SLOTS.take(user):
+        return bye(f"too many shells open (at most {sh.PER_USER} per user, {sh.TOTAL} per panel host)")
+    audit("shell_start", target=target, name=host["name"])
+    env = {**os.environ, "TERM": "xterm-256color", "HOME": os.environ.get("PANEL_HOME", "/var/lib/panel"),
+           "AWS_DEFAULT_REGION": CFG["region"]}
+    for k in [k for k in env if k.startswith("PANEL_")]:
+        env.pop(k)   # the panel's own secrets (firewall password, session key) stay out of the child
+    started = time.time()
+    try:
+        why = sh.bridge(ws, sh.ssm_command(target, CFG["region"]), env,
+                        lambda text, edited: audit("shell_input", target=target, line=text, edited=edited))
+    finally:
+        SHELL_SLOTS.give(user)
+    audit("shell_end", target=target, reason=why, seconds=int(time.time() - started))
+    bye(f"session ended: {why}")
+
+
+if SOCK is not None:
+    SOCK.route("/shell/ws")(shell_ws)
 
 
 if __name__ == "__main__":

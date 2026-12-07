@@ -350,6 +350,7 @@ module "panel" {
   # Same address as module.spoke1_app's private_ip (a literal, not a reference: see topology).
   fvp_demo_target = var.panel_fvp_demo ? cidrhost(local.spoke1_subnets["workload"].cidrs[0], 10) : ""
   logo_svg        = var.panel_logo_svg
+  web_shell       = var.panel_web_shell
 
   tags = var.tags
 

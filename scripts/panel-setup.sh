@@ -15,6 +15,8 @@
 #        PANEL_USERS      space-separated sAMAccountNames to add to the group
 #        optional PANEL_OPERATORS  accounts that may run failover tests (group panel-operators;
 #                  enough to sign in on its own)
+#        optional PANEL_SHELL_USERS  accounts that may open the web shell (group panel-shell;
+#                  NOT enough to sign in: they also need PANEL_USERS or PANEL_OPERATORS)
 #        optional PANEL_GROUP (default panel-admins), DOMAIN (default panw.labs)
 #   fw:  JUMP_INSTANCE_ID  (root output ssm_jumphost_instance_id)
 #        PANEL_SECRET_ARN  (root output panel_secret_arn)
@@ -35,8 +37,14 @@ ad_step() {
   # PANEL_USERS may sign in (read-only views). PANEL_OPERATORS may also run failover tests;
   # they are put into BOTH groups, because the panel requires the first for any access.
   local group="${PANEL_GROUP:-panel-admins}" opgroup="${PANEL_OPERATOR_GROUP:-panel-operators}"
-  local users="" ops="" u
-  for u in "$group" "$opgroup"; do [[ "$u" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || die "invalid group name: $u"; done
+  local shgroup="${PANEL_SHELL_GROUP:-panel-shell}"
+  local users="" ops="" shells="" u
+  for u in "$group" "$opgroup" "$shgroup"; do [[ "$u" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || die "invalid group name: $u"; done
+  for u in ${PANEL_SHELL_USERS:-}; do
+    [[ "$u" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || die "invalid user name: $u"
+    shells="${shells}'${u}',"
+  done
+  shells="${shells%,}"
   for u in $PANEL_USERS ${PANEL_OPERATORS:-}; do
     [[ "$u" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || die "invalid user name: $u"
     users="${users}'${u}',"
@@ -45,11 +53,13 @@ ad_step() {
   users="${users%,}"; ops="${ops%,}"
   local ps pfile cid status
   ps="\$ErrorActionPreference='Stop'
-foreach (\$g in @('${group}','${opgroup}')) { if (-not (Get-ADGroup -Filter \"Name -eq '\$g'\")) { New-ADGroup -Name \$g -GroupScope Global -GroupCategory Security } }
+foreach (\$g in @('${group}','${opgroup}','${shgroup}')) { if (-not (Get-ADGroup -Filter \"Name -eq '\$g'\")) { New-ADGroup -Name \$g -GroupScope Global -GroupCategory Security } }
 foreach (\$u in @(${users})) { Add-ADGroupMember -Identity '${group}' -Members \$u }
 foreach (\$u in @(${ops:-})) { Add-ADGroupMember -Identity '${opgroup}' -Members \$u }
+foreach (\$u in @(${shells:-})) { Add-ADGroupMember -Identity '${shgroup}' -Members \$u }
 '${group}: ' + ((Get-ADGroupMember '${group}' | ForEach-Object SamAccountName) -join ',')
-'${opgroup}: ' + ((Get-ADGroupMember '${opgroup}' | ForEach-Object SamAccountName) -join ',')"
+'${opgroup}: ' + ((Get-ADGroupMember '${opgroup}' | ForEach-Object SamAccountName) -join ',')
+'${shgroup}: ' + ((Get-ADGroupMember '${shgroup}' | ForEach-Object SamAccountName) -join ',')"
   pfile="$(mktemp)"
   printf '%s' "$ps" | jq -R -s '{commands: (rtrimstr("\n") | split("\n"))}' > "$pfile"
   cid="$(aws ssm send-command --region "$REGION" --instance-ids "$DC_INSTANCE_ID" \
@@ -65,7 +75,7 @@ foreach (\$u in @(${ops:-})) { Add-ADGroupMember -Identity '${opgroup}' -Members
   aws ssm get-command-invocation --region "$REGION" --command-id "$cid" --instance-id "$DC_INSTANCE_ID" \
     --query '[Status,StandardOutputContent,StandardErrorContent]' --output text
   [ "$status" = "Success" ] || die "the group step ended as $status"
-  say "groups ${group} and ${opgroup} ready on the domain controller"
+  say "groups ${group}, ${opgroup} and ${shgroup} ready on the domain controller"
 }
 
 fw_api() {  # $1 = local port; rest = curl --data-urlencode args
