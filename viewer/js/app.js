@@ -10,6 +10,10 @@ const UI_TRANSLATIONS = {
     tab_flows: "Przepływy Ruchu",
     tab_scenarios: "Symulator Awarii",
     tab_presentation: "Prezentacja Klienta",
+    tab_fvp: "FVP",
+    panel_fvp_title: "Frontier Virtual Patching",
+    fvp_show_all: "Pokaż wszystko",
+    fvp_step_ind: (curr, total) => `KROK ${curr} Z ${total}`,
     search_placeholder: "Szukaj (np. HA2, SCM, WAF, EIP)...",
     nav_level: "POZIOM:",
     nav_overview: "🌐 Overview",
@@ -56,7 +60,7 @@ const UI_TRANSLATIONS = {
           <li><strong>TGW Appliance Mode:</strong> Wymuszenie symetrii sesji międzystrefowych.</li>
           <li><strong>Dwie ścieżki zarządzania:</strong> A = Panorama EC2, B = Strata Cloud Manager (jeden folder dla obu regionów).</li>
           <li><strong>Zero-Bastion:</strong> SSM Session Manager; Guacamole (RDP w przeglądarce, TOTP) do DC przez firewalle.</li>
-          <li><strong>Laboratorium ścieżki B:</strong> panel admina/testów, AWS WAF, strona testowa przez CloudFront, Advanced IP Defense, Frontier Virtual Patching, PKI AD CS.</li>
+          <li><strong>Laboratorium ścieżki B:</strong> panel admina/testów (opcjonalnie zakładka Shell), AWS WAF, strona testowa przez CloudFront, Advanced IP Defense, Frontier Virtual Patching (osobna zakładka <strong>FVP</strong>), cele web web1–web4, PKI AD CS.</li>
         </ul>
       </div>
     `,
@@ -74,6 +78,10 @@ const UI_TRANSLATIONS = {
     tab_flows: "Traffic Flows",
     tab_scenarios: "Failure Simulator",
     tab_presentation: "Client Presentation",
+    tab_fvp: "FVP",
+    panel_fvp_title: "Frontier Virtual Patching",
+    fvp_show_all: "Show all",
+    fvp_step_ind: (curr, total) => `STEP ${curr} OF ${total}`,
     search_placeholder: "Search (e.g. HA2, SCM, WAF, EIP)...",
     nav_level: "LEVEL:",
     nav_overview: "🌐 Overview",
@@ -120,7 +128,7 @@ const UI_TRANSLATIONS = {
           <li><strong>TGW Appliance Mode:</strong> Stateful flow symmetry across Multi-AZ attachments.</li>
           <li><strong>Two management paths:</strong> A = Panorama EC2, B = Strata Cloud Manager (one folder for both regions).</li>
           <li><strong>Zero-Bastion:</strong> SSM Session Manager; Guacamole browser-RDP (TOTP) to the DC through the firewalls.</li>
-          <li><strong>Path B lab extras:</strong> admin/test panel, AWS WAF, CloudFront test website, Advanced IP Defense, Frontier Virtual Patching, AD CS PKI.</li>
+          <li><strong>Path B lab extras:</strong> admin/test panel (optional Shell tab), AWS WAF, CloudFront test website, Advanced IP Defense, Frontier Virtual Patching (own <strong>FVP</strong> tab), web targets web1–web4, AD CS PKI.</li>
         </ul>
       </div>
     `,
@@ -140,7 +148,7 @@ class AppController {
     this.lang = defaultLang;
     this.data = (this.lang === "en") ? ARCHITECTURE_DATA_EN : ARCHITECTURE_DATA;
 
-    this.currentMode = "overview"; // "overview" | "flows" | "scenarios" | "presentation"
+    this.currentMode = "overview"; // "overview" | "flows" | "scenarios" | "presentation" | "fvp"
     this.currentSlideIndex = 0;
 
     this.init();
@@ -151,6 +159,8 @@ class AppController {
     this.diagram = new ArchitectureDiagram(svgEl, this.data, (nodeId) => this.selectComponent(nodeId), this.lang);
     this.animator = new TrafficFlowAnimator(this.diagram, this.data.trafficFlows);
     this.simulator = new FailureSimulator(this.diagram, this.data.scenarios);
+    this.fvp = new FvpView(document.getElementById("fvp-svg"));
+    this.fvp.setData(this.data.fvpView);
 
     this.setupDOM();
     this.applyLanguageUI();
@@ -219,6 +229,13 @@ class AppController {
     return dict[key] || key;
   }
 
+  // Data texts use placeholders such as <zone>; inserted as HTML they parsed as
+  // unknown tags and vanished ("https://website."). Escape just those.
+  fmt(text) {
+    return String(text == null ? "" : text)
+      .replace(/<(zone|strefa|prefix|panorama_id|same host|region A|region)>/g, "&lt;$1&gt;");
+  }
+
   setLanguage(lang) {
     if (this.lang === lang) return;
     this.lang = lang;
@@ -229,6 +246,7 @@ class AppController {
     this.diagram.lang = lang;
     this.animator.flows = this.data.trafficFlows;
     this.simulator.scenarios = this.data.scenarios;
+    this.fvp.setData(this.data.fvpView);
 
     // Stop active playback
     this.animator.stop();
@@ -246,6 +264,7 @@ class AppController {
     if (this.currentMode === "presentation") {
       this.showSlide(this.currentSlideIndex);
     }
+    if (this.currentMode === "fvp") this.fvp.render();
   }
 
   applyLanguageUI() {
@@ -254,7 +273,8 @@ class AppController {
       overview: this.t("tab_overview"),
       flows: this.t("tab_flows"),
       scenarios: this.t("tab_scenarios"),
-      presentation: this.t("tab_presentation")
+      presentation: this.t("tab_presentation"),
+      fvp: this.t("tab_fvp")
     };
     document.querySelectorAll(".mode-tab").forEach(tab => {
       const mode = tab.dataset.mode;
@@ -322,6 +342,11 @@ class AppController {
 
     // Keyboard navigation for presentation
     window.addEventListener("keydown", (e) => {
+      if (this.currentMode === "fvp" && e.target.tagName !== "INPUT") {
+        if (e.key === "ArrowRight" || e.key === "ArrowDown") { e.preventDefault(); this.fvpStepBy(1); }
+        else if (e.key === "ArrowLeft" || e.key === "ArrowUp") { e.preventDefault(); this.fvpStepBy(-1); }
+        return;
+      }
       if (this.currentMode !== "presentation") return;
       if (e.key === "ArrowRight" || e.key === "PageDown") {
         this.nextSlide();
@@ -347,12 +372,22 @@ class AppController {
       presBar.classList.toggle("hidden", mode !== "presentation");
     }
 
+    // FVP mode swaps the architecture diagram for its own drawing (js/fvp.js).
+    const container = document.querySelector(".app-container");
+    container?.classList.toggle("fvp-mode", mode === "fvp");
+    if (mode === "fvp") {
+      this.setMgmtPath("B", { silent: true }); // FVP exists in path B only
+      this.closeDrawer();
+      this.fvp.clearHighlight();
+      this.fvp.render();
+    }
+
     this.renderLeftPanel();
 
     if (mode === "presentation") {
       this.currentSlideIndex = 0;
       this.showSlide(0);
-    } else {
+    } else if (mode !== "fvp") {
       this.diagram.resetView();
     }
   }
@@ -382,7 +417,7 @@ class AppController {
               <span>${flow.name}</span>
               <span style="display:inline-block; width:8px; height:8px; border-radius:50%; background:${flow.color};"></span>
             </div>
-            <div class="flow-desc">${flow.description}</div>
+            <div class="flow-desc">${this.fmt(flow.description)}</div>
           </div>
         `;
       });
@@ -401,7 +436,7 @@ class AppController {
               <span class="scenario-tag">${scen.tag}</span>
             </div>
             <div class="scenario-title">${scen.name}</div>
-            <div class="scenario-desc">${scen.description}</div>
+            <div class="scenario-desc">${this.fmt(scen.description)}</div>
           </div>
         `;
       });
@@ -413,7 +448,76 @@ class AppController {
         ${this.t("panel_pres_title")}
       `;
       contentEl.innerHTML = this.t("panel_pres_html");
+    } else if (this.currentMode === "fvp") {
+      titleEl.innerHTML = `
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l8 3v6c0 5-3.5 9.5-8 11-4.5-1.5-8-6-8-11V5l8-3z"/><path d="M9 12l2 2 4-4"/></svg>
+        ${this.t("panel_fvp_title")}
+      `;
+      this.renderFvpPanel();
     }
+  }
+
+  // Left panel of the FVP mode: both step lists; the active step expands in place.
+  renderFvpPanel() {
+    const contentEl = document.getElementById("panel-dynamic-content");
+    const fv = this.data.fvpView;
+    if (!contentEl || !fv) return;
+    const act = this.fvp.active;
+    const colors = { a: FVP_LAYOUT.panels.a.color, b: FVP_LAYOUT.panels.b.color };
+    let html = `<div class="fvp-intro">${this.fmt(fv.intro)}</div>`;
+    fv.panels.forEach(p => {
+      html += `
+        <div class="fvp-section" style="--fvp-color:${colors[p.id]}">
+          <div class="fvp-section-title">${p.title}</div>
+          <div class="fvp-section-sub">${this.fmt(p.subtitle)}</div>
+          <ol class="fvp-steps">`;
+      p.steps.forEach((st, i) => {
+        const on = act && act.panel === p.id && act.idx === i;
+        html += `
+            <li class="fvp-step ${on ? "active" : ""}" data-panel="${p.id}" data-idx="${i}">
+              <div class="fvp-step-head" onclick="window.app.selectFvpStep('${p.id}', ${i})">
+                <span class="fvp-num">${p.id.toUpperCase()}${i + 1}</span>
+                <span class="fvp-step-title">${this.fmt(st.title)}</span>
+              </div>
+              ${on ? `
+              <div class="fvp-step-body">
+                <div class="narration-step-indicator" style="color:${colors[p.id]}">${this.t("fvp_step_ind")(i + 1, p.steps.length)}</div>
+                <div class="narration-body">${this.fmt(st.text)}</div>
+                <div class="playback-controls">
+                  <button class="btn-playback" onclick="window.app.fvpStepBy(-1)">${this.t("btn_prev")}</button>
+                  <button class="btn-playback" onclick="window.app.fvpShowAll()">${this.t("fvp_show_all")}</button>
+                  <button class="btn-playback primary" onclick="window.app.fvpStepBy(1)">${this.t("btn_next")}</button>
+                </div>
+              </div>` : ""}
+            </li>`;
+      });
+      html += `</ol></div>`;
+    });
+    contentEl.innerHTML = html;
+    contentEl.querySelector(".fvp-step.active")?.scrollIntoView({ block: "nearest" });
+  }
+
+  selectFvpStep(panelId, idx) {
+    if (this.currentMode !== "fvp") this.switchMode("fvp");
+    this.fvp.highlight(panelId, idx);
+    this.renderFvpPanel();
+  }
+
+  // Walk A1..An then B1..Bn (and around).
+  fvpStepBy(delta) {
+    const fv = this.data.fvpView;
+    if (!fv) return;
+    const all = [];
+    fv.panels.forEach(p => p.steps.forEach((_, i) => all.push([p.id, i])));
+    const act = this.fvp.active;
+    let pos = act ? all.findIndex(([p, i]) => p === act.panel && i === act.idx) : -1;
+    pos = pos < 0 ? (delta > 0 ? 0 : all.length - 1) : (pos + delta + all.length) % all.length;
+    this.selectFvpStep(all[pos][0], all[pos][1]);
+  }
+
+  fvpShowAll() {
+    this.fvp.clearHighlight();
+    this.renderFvpPanel();
   }
 
   selectFlow(flowId) {
@@ -430,8 +534,8 @@ class AppController {
     holder.innerHTML = `
       <div class="narration-box">
         <div class="narration-step-indicator">${this.t("flow_step_ind")(stepIdx + 1, flow.steps.length)}</div>
-        <div class="narration-title">${step.title}</div>
-        <div class="narration-body">${step.text}</div>
+        <div class="narration-title">${this.fmt(step.title)}</div>
+        <div class="narration-body">${this.fmt(step.text)}</div>
         <div class="playback-controls">
           <button class="btn-playback" onclick="window.app.animator.prevStep()">${this.t("btn_prev")}</button>
           <button class="btn-playback primary" id="btn-flow-play" onclick="window.app.toggleFlowPlay()">
@@ -470,7 +574,7 @@ class AppController {
         <div class="narration-step-indicator" style="color: ${badgeColor};">
           ${this.t("scen_step_ind")(stepIdx + 1, scenario.steps.length, step.phase)}
         </div>
-        <div class="narration-body" style="color:#fff; margin-bottom:8px;">${step.message}</div>
+        <div class="narration-body" style="color:#fff; margin-bottom:8px;">${this.fmt(step.message)}</div>
         ${scenario.scriptCommand ? `
           <div style="font-family:var(--font-mono); font-size:10px; background:#000; padding:6px 8px; border-radius:4px; color:#38BDF8; margin-bottom:10px;">
             $ ${scenario.scriptCommand}
@@ -506,7 +610,7 @@ class AppController {
 
     if (titleEl) titleEl.textContent = slide.title;
     if (countEl) countEl.textContent = this.t("pres_counter")(index + 1, slides.length);
-    if (contentEl) contentEl.innerHTML = slide.content;
+    if (contentEl) contentEl.innerHTML = this.fmt(slide.content);
 
     // Focus camera
     this.diagram.focusOn(slide.targetFocus, slide.zoomLevel || 1.3);
@@ -560,8 +664,8 @@ class AppController {
       for (const [k, v] of Object.entries(comp.details)) {
         rowsHtml += `
           <tr>
-            <th>${k}</th>
-            <td>${v}</td>
+            <th>${this.fmt(k)}</th>
+            <td>${this.fmt(v)}</td>
           </tr>
         `;
       }
@@ -631,6 +735,9 @@ class AppController {
         return;
       }
 
+      // The search drives the architecture diagram; leave the FVP drawing first.
+      if (this.currentMode === "fvp") this.switchMode("overview");
+
       // Search across components in active language
       for (const [id, comp] of Object.entries(this.data.components)) {
         if (
@@ -662,7 +769,8 @@ window.addEventListener("DOMContentLoaded", () => {
   window.app = new AppController(initialLang);
 
   // Deep links (also used for headless screenshots). All keys optional:
-  //   #path=a|b  mode=overview|flows|scenarios|presentation  slide=N (1-based)
+  //   #path=a|b  mode=overview|flows|scenarios|presentation|fvp  slide=N (1-based)
+  //   fvp=a|b + step=N (1-based) with mode=fvp
   //   flow=<id>  scenario=<id>  step=N (1-based)  view=<LEVEL preset>
   //   node=<component id>  expand=sec,regb  drawer=0  panel=0
   // ?path=a works too.
@@ -686,6 +794,10 @@ window.addEventListener("DOMContentLoaded", () => {
       app.selectFlow(h.get("flow"));
       const n = parseInt(h.get("step") || "1", 10) - 1;
       for (let i = 0; i < n; i++) app.animator.nextStep();
+    }
+    if (mode === "fvp" && h.get("fvp")) {
+      const pid = h.get("fvp").toLowerCase() === "b" ? "b" : "a";
+      app.selectFvpStep(pid, Math.max(0, parseInt(h.get("step") || "1", 10) - 1));
     }
     if (mode === "scenarios" && h.get("scenario")) {
       app.selectScenario(h.get("scenario"));

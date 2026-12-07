@@ -34,6 +34,9 @@ const I18N_DIAGRAM = {
     spoke1_note_2: "CloudFront ➔ WAF ➔ NLB",
     spoke1_note_3: "(SG: prefiksy CloudFront)",
     spoke1_note_4: "➔ FW DNAT ➔ :80",
+    spoke1_note_5: "(DNAT: tylko węzły NLB)",
+    web_title: "Web spoke — cele web (opcjonalnie, przebieg E)",
+    fvp_open: "Otwórz widok FVP ➔",
     regionB_dr_tag: "DRUGI AKTYWNY REGION (NAJBLIŻSZY ZDROWY)",
     regionB_title: "REGION B — eu-west-1 (Dublin)",
     regionB_sub: "Lustrzany stack bezpieczeństwa (10.20/16)",
@@ -89,6 +92,9 @@ const I18N_DIAGRAM = {
     spoke1_note_2: "CloudFront ➔ WAF ➔ NLB",
     spoke1_note_3: "(SG: CloudFront prefixes)",
     spoke1_note_4: "➔ FW DNAT ➔ :80",
+    spoke1_note_5: "(DNAT: NLB nodes only)",
+    web_title: "Web spoke — web targets (optional, run E)",
+    fvp_open: "Open the FVP view ➔",
     regionB_dr_tag: "SECOND ACTIVE REGION (NEAREST-HEALTHY)",
     regionB_title: "REGION B — eu-west-1 (Dublin)",
     regionB_sub: "Mirrored security stack (10.20/16)",
@@ -237,13 +243,25 @@ class ArchitectureDiagram {
   }
 
   // Shared vertical geometry, so Region A, Region B and the collapsed card agree.
+  // Path B adds the web-targets spoke as a strip under Region A's lower tier,
+  // so Region A (regHeightA) grows; Region B keeps regHeight.
   geom() {
     const exp = this.securityVpcExpanded;
+    const regHeight = exp ? 900 : 700;
+    const lowerTierY = exp ? 680 : 475;
+    const lowerTierHeight = 330;
+    const showWeb = this.isPathB();
+    const webY = lowerTierY + lowerTierHeight + 12;
+    const webH = 116;
     return {
-      regHeight: exp ? 900 : 700,
+      regHeight,
+      regHeightA: showWeb ? webY + webH + 14 - 130 : regHeight,
       tgwY: exp ? 580 : 375,
-      lowerTierY: exp ? 680 : 475,
-      lowerTierHeight: 330
+      lowerTierY,
+      lowerTierHeight,
+      showWeb,
+      webY,
+      webH
     };
   }
 
@@ -274,8 +292,15 @@ class ArchitectureDiagram {
   renderFvpTier() {
     if (!this.isPathB() || this.securityVpcExpanded) return;
     const isEn = this.lang === "en";
-    const y = 872;
-    let html = `<g transform="translate(60, 856)"><text fill="#64748B" font-size="11" font-weight="700" letter-spacing="0.08em">${this.t("fvp_tier")}</text></g>`;
+    const labelY = 130 + this.geom().regHeightA + 22;
+    const y = labelY + 16;
+    let html = `<g transform="translate(60, ${labelY})"><text fill="#64748B" font-size="11" font-weight="700" letter-spacing="0.08em">${this.t("fvp_tier")}</text></g>`;
+    // Shortcut to the dedicated, uncluttered FVP mode.
+    html += `
+      <g class="btn-container-toggle" transform="translate(1500, ${labelY - 15})" onclick="window.app.switchMode('fvp')">
+        <rect width="150" height="22" rx="4" fill="#334155" stroke="#EF4444" />
+        <text x="75" y="15" fill="#FCA5A5" font-size="10.5" font-weight="700" text-anchor="middle">${this.t("fvp_open")}</text>
+      </g>`;
     const nodes = [
       { id: "attacker", x: 70, w: 230, title: isEn ? "Attacker" : "Atakujący",
         sub: isEn ? "exploit · undisclosed CVE" : "exploit · nieujawniony CVE", icon: "user-client",
@@ -416,11 +441,11 @@ class ArchitectureDiagram {
     const isEn = this.lang === "en";
     const isB = this.isPathB();
     const isSecExpanded = this.securityVpcExpanded;
-    const { regHeight, tgwY, lowerTierY, lowerTierHeight } = this.geom();
+    const { regHeightA, tgwY, lowerTierY, lowerTierHeight, showWeb, webY, webH } = this.geom();
 
     // Region Box
     regionsLayer.insertAdjacentHTML("beforeend", `
-      <rect id="region-a" class="region-box region-a" x="60" y="130" width="860" height="${regHeight}" />
+      <rect id="region-a" class="region-box region-a" x="60" y="130" width="860" height="${regHeightA}" />
       <g transform="translate(84, 160)">
         <text class="region-label">${this.t("regionA_title")}</text>
         <text class="region-sublabel" y="18">${this.tp("regionA_sub")}</text>
@@ -466,14 +491,21 @@ class ArchitectureDiagram {
       `);
 
       if (isB) {
+        // Two half-height cards: the pair's threat prevention, and the second
+        // floating IP (.101) that publishes the web targets.
         nodesLayer.insertAdjacentHTML("beforeend", this.createNodeHtml({
           id: "threat-prevention",
-          x: 640, y: 235, w: 186, h: 92,
+          x: 640, y: 283, w: 186, h: 44,
           title: "Threat Prevention",
-          sub: "Adv. IP Defense<br/>Frontier Virtual Patching",
-          icon: "panw-threat",
-          badge: "12.2.4+",
-          badgeClass: "path-b-bg"
+          sub: "AIPD · FVP · 12.2.4+",
+          icon: "panw-threat"
+        }));
+        nodesLayer.insertAdjacentHTML("beforeend", this.createNodeHtml({
+          id: "web-eip",
+          x: 640, y: 235, w: 186, h: 44,
+          title: isEn ? "Web EIP ➔ .101" : "EIP web ➔ .101",
+          sub: "loopback.2 · web1–web4",
+          icon: "panw-vmseries"
         }));
       }
 
@@ -569,6 +601,8 @@ class ArchitectureDiagram {
       this.nodePositions["fw-pair-a"] = { x: 114, y: 330, w: 702, h: 114, cx: 465, cy: 387 };
       // Threat prevention is a property of the pair; in this view it maps onto it.
       if (isB) this.nodePositions["threat-prevention"] = { ...this.nodePositions["fw-pair-a"] };
+      // The web EIP sits on the same untrust ENI as .100 (second secondary IP).
+      if (isB) this.nodePositions["web-eip"] = { ...this.nodePositions["untrust-a"] };
     }
 
     // ==========================================
@@ -672,6 +706,7 @@ class ArchitectureDiagram {
         <text x="12" y="50" fill="#CBD5E1" font-size="10">${this.t("spoke1_note_2")}</text>
         <text x="12" y="70" fill="#64748B" font-size="9.5">${this.t("spoke1_note_3")}</text>
         <text x="12" y="94" fill="#CBD5E1" font-size="10">${this.t("spoke1_note_4")}</text>
+        <text x="12" y="114" fill="#64748B" font-size="9.5">${this.t("spoke1_note_5")}</text>
       </g>
     `);
 
@@ -701,6 +736,49 @@ class ArchitectureDiagram {
       badge: "PKI",
       badgeClass: "active-bg"
     }));
+
+    if (showWeb) this.renderWebSpoke(webY, webH);
+  }
+
+  // Path B, optional module (enable_web_targets): the web spoke 10.15.0.0/16 on the
+  // Region A TGW. An nginx edge terminates TLS and routes by Host to four backends.
+  renderWebSpoke(y, h) {
+    const vpcsLayer = this.svg.querySelector("#vpcs-layer");
+    const nodesLayer = this.svg.querySelector("#nodes-layer");
+    const isEn = this.lang === "en";
+
+    vpcsLayer.insertAdjacentHTML("beforeend", `
+      <rect class="vpc-box spoke-vpc web-spoke-vpc" x="84" y="${y}" width="810" height="${h}" />
+      <text class="vpc-title" x="104" y="${y + 20}">${this.t("web_title")}</text>
+      <text class="vpc-cidr" text-anchor="end" x="880" y="${y + 20}">10.15.0.0/16</text>
+    `);
+
+    let html = this.createNodeHtml({
+      id: "web-edge",
+      x: 104, y: y + 28, w: 220, h: 82,
+      title: "nginx edge",
+      sub: isEn
+        ? "10.15.0.10<br/>TLS: zone's LE wildcard<br/>Host ➔ web1–4 · 80 ➔ 443"
+        : "10.15.0.10<br/>TLS: wildcard LE strefy<br/>Host ➔ web1–4 · 80 ➔ 443",
+      icon: "aws-ec2"
+    });
+    const backends = [
+      { id: "web1", title: "web1.&lt;zone&gt; · WordPress", sub: "10.15.0.11 · nginx + PHP-FPM + MariaDB" },
+      { id: "web2", title: "web2.&lt;zone&gt; · Drupal", sub: "10.15.0.12 · Apache + PHP + MariaDB" },
+      { id: "web3", title: "web3.&lt;zone&gt; · Tomcat + Jenkins", sub: "10.15.0.13 · Tomcat 10.1 · /jenkins (LTS)" },
+      { id: "web4", title: "web4.&lt;zone&gt; · Next.js", sub: "10.15.0.14 · Node.js LTS" }
+    ];
+    backends.forEach((b, i) => {
+      const col = i % 2, row = Math.floor(i / 2);
+      html += this.createNodeHtml({
+        ...b,
+        x: 336 + col * 278, y: y + 28 + row * 42, w: 266, h: 40,
+        icon: "aws-ec2"
+      });
+    });
+    nodesLayer.insertAdjacentHTML("beforeend", html);
+    // Animation anchor for "all four backends" (centre of the 2x2 grid).
+    this.nodePositions["web-backends"] = { x: 336, y: y + 28, w: 544, h: 82, cx: 608, cy: y + 69 };
   }
 
   renderRegionBCollapsed() {
@@ -919,6 +997,19 @@ class ArchitectureDiagram {
     html += this.createLinkPath("tgw-a", isB ? "admin-panel" : "panorama", { stroke: "#38BDF8" });
     html += this.createLinkPath("tgw-a", "apache-a", { stroke: "#A855F7" });
     html += this.createLinkPath("tgw-a", "dc-a", { stroke: "#3B82F6" });
+
+    // Path B web targets: internet ➔ web EIP (.101) on the active unit, and the
+    // web spoke's TGW attachment, drawn down the gap between Mgmt VPC and Spoke 1.
+    if (isB) {
+      const g = this.geom();
+      if (!this.securityVpcExpanded) {
+        html += this.createLinkPath("web-user", "web-eip", { stroke: "#84CC16", dashed: true });
+      }
+      const tgw = this.nodePositions["tgw-a"];
+      if (tgw && g.showWeb) {
+        html += this.createDirectLink(464, tgw.y + tgw.h, 464, g.webY, { stroke: "#84CC16" });
+      }
+    }
 
     // Cross-Region TGW Peering Backbone (TGW A ⇄ TGW B)
     const tgwA = this.nodePositions["tgw-a"];
@@ -1146,7 +1237,7 @@ class ArchitectureDiagram {
       }
     }
     // The threat-prevention card only exists in the collapsed cluster view.
-    if (targetId === "threat-prevention" && this.securityVpcExpanded) {
+    if (["threat-prevention", "web-eip"].includes(targetId) && this.securityVpcExpanded) {
       this.securityVpcExpanded = false;
       this.render();
     }

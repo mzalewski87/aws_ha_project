@@ -22,6 +22,7 @@ access required (`file://` works).
 | `js/data_en.js` | English architecture data (`ARCHITECTURE_DATA_EN`) |
 | `js/data.js` | Polish data set, retained as the fallback the app expects |
 | `js/app.js` | app shell, UI strings, selection/search |
+| `js/fvp.js` | the FVP mode's own drawing (geometry; texts come from `fvpView` in the data files) |
 | `js/animations.js`, `js/scenarios.js`, `js/icons.js` | flows, failure walkthroughs, icons |
 
 ## Deep links
@@ -32,7 +33,8 @@ Everything after `#` is optional and combinable, e.g.
 | Key | Values |
 |-----|--------|
 | `path` | `a` (Panorama) / `b` (Strata Cloud Manager, default) — `?path=a` works too |
-| `mode` | `overview`, `flows`, `scenarios`, `presentation` |
+| `mode` | `overview`, `flows`, `scenarios`, `presentation`, `fvp` |
+| `fvp` + `step` | with `mode=fvp`: panel `a` (attack flow) or `b` (cloud communication), step 1-based |
 | `slide` | slide number (1-based, with `mode=presentation`) |
 | `flow` / `scenario` + `step` | id from `js/data_en.js`, step 1-based |
 | `view` | a LEVEL preset: `overview`, `ha-cluster`, `region-a`, `region-b`, `mgmt` |
@@ -198,3 +200,27 @@ entries for the new components and `componentAliases`. New flows and scenarios
 `js/data_en.js` copies any id missing from the Polish set from the English one,
 so `?lang=pl` never renders a blank drawer or list item.
 
+
+## v3 update — web targets, panel Shell tab, FVP mode (2026-12)
+
+- **Web targets (path B, optional run E)**: Region A grows a strip for the web spoke
+  `10.15.0.0/16` (nginx edge `.10`, web1 WordPress `.11`, web2 Drupal `.12`, web3 Tomcat +
+  Jenkins `.13`, web4 Next.js `.14`) with its TGW attachment drawn down the gap between the
+  Mgmt VPC and Spoke 1. The collapsed security VPC shows a *Web EIP ➔ .101* card above a
+  shorter Threat Prevention card. Drawer entry `web-targets` (all web nodes alias to it),
+  flow 13 *Internet client ➔ web targets*. The FVP tier moved down accordingly.
+- **Admin panel Shell tab** (`panel_web_shell`): three drawer rows on the admin panel (what,
+  who, audit) instead of a clause in the FVP-demo row; slide 13 mentions it.
+- **App DNAT source restriction** (`app_source_cidrs`): NLB, website, WAF and Spoke 1 entries,
+  flow 2, scenario 4 and slide 12 say that port 80 on the firewall EIP now gets a 301 from the
+  firewall; the old "http://gp.&lt;zone&gt; test page outside WAF" row is gone.
+- Stale FVP lab-state rows (2026-12-02 "not active") replaced with the 2026-12-05 state.
+- **FVP mode** (header tab *FVP*, `#mode=fvp`): a separate SVG with only FVP elements in two
+  panels — A attack flow (entries, active/passive unit, targets, outcome with and without FVP),
+  B cloud communication (PAE, FVP cloud, storage.googleapis.com, research pipeline, Threat
+  Vault, content update, prerequisites). Steps in the left panel (and the numbered badges in
+  the drawing) highlight their boxes and animate their paths; arrow keys step through; boxes
+  open their drawer entries. The main diagram's FVP tier has an *Open the FVP view* button.
+  Flows 10–12 and scenario 7 are unchanged.
+- Placeholders such as `<zone>` in data texts were inserted as HTML and vanished (an unknown
+  tag); `AppController.fmt()` now escapes them in drawers, narrations, slides and the FVP panel.

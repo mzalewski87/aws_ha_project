@@ -1241,3 +1241,281 @@ body {
 .presentation-content {
   max-height: 200px;
 }
+
+/* ==========================================================================
+   FVP mode (js/fvp.js): its own drawing replaces the architecture diagram
+   ========================================================================== */
+#fvp-svg {
+  display: none;
+  width: 100%;
+  height: 100%;
+}
+
+.app-container.fvp-mode #architecture-svg,
+.app-container.fvp-mode .quick-nav-bar,
+.app-container.fvp-mode .viewport-controls {
+  display: none;
+}
+
+.app-container.fvp-mode #fvp-svg {
+  display: block;
+}
+
+.app-container.fvp-mode .diagram-viewport {
+  cursor: default;
+  padding: 12px 16px;
+  box-sizing: border-box;
+}
+
+.fvp-panel-box {
+  fill: rgba(15, 23, 42, 0.55);
+  stroke-width: 1.5;
+}
+
+.fvp-panel.active .fvp-panel-box {
+  fill: rgba(15, 23, 42, 0.8);
+}
+
+.fvp-panel-title {
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.fvp-panel-sub {
+  font-size: 12px;
+  fill: var(--text-muted);
+}
+
+.fvp-group rect {
+  fill: rgba(30, 41, 59, 0.25);
+  stroke: #475569;
+  stroke-dasharray: 6 5;
+}
+
+.fvp-group text {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  fill: var(--text-dim);
+}
+
+.fvp-node {
+  cursor: pointer;
+  transition: opacity 0.25s ease;
+}
+
+.fvp-node-box {
+  fill: #111A2E;
+  stroke: #334155;
+  stroke-width: 1.5;
+  transition: stroke 0.2s ease, filter 0.2s ease;
+}
+
+.fvp-node:hover .fvp-node-box {
+  stroke: #94A3B8;
+}
+
+.fvp-node.tone-threat .fvp-node-box  { stroke: #7F1D1D; fill: #1C1117; }
+.fvp-node.tone-active .fvp-node-box  { stroke: #065F46; }
+.fvp-node.tone-passive .fvp-node-box { stroke: #334155; fill: #0D1322; stroke-dasharray: 5 4; }
+.fvp-node.tone-cloud .fvp-node-box   { stroke: #78350F; fill: #17140F; }
+.fvp-node.tone-good .fvp-node-box    { stroke: #10B981; fill: rgba(16, 185, 129, 0.10); }
+.fvp-node.tone-bad .fvp-node-box     { stroke: #EF4444; fill: rgba(239, 68, 68, 0.10); }
+
+.fvp-node-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  fill: #F8FAFC;
+}
+
+.fvp-node.tone-good .fvp-node-title { fill: #6EE7B7; }
+.fvp-node.tone-bad .fvp-node-title  { fill: #FCA5A5; }
+.fvp-node.tone-passive .fvp-node-title { fill: #94A3B8; }
+
+.fvp-node-line {
+  font-size: 11.5px;
+  fill: #94A3B8;
+}
+
+.fvp-inner {
+  fill: rgba(239, 68, 68, 0.10);
+  stroke: #EF4444;
+  stroke-width: 1.2;
+}
+
+.fvp-inner-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  fill: #FCA5A5;
+}
+
+.fvp-node.tone-pill rect {
+  fill: rgba(245, 158, 11, 0.12);
+  stroke: #F59E0B;
+  stroke-dasharray: 4 3;
+}
+
+.fvp-pill-text {
+  font-size: 11px;
+  font-weight: 700;
+  fill: #FCD34D;
+}
+
+.fvp-edge-line {
+  stroke: #475569;
+  stroke-width: 2;
+  transition: stroke 0.2s ease;
+}
+
+.fvp-edge-line.dashed {
+  stroke-dasharray: 5 4;
+}
+
+.fvp-edge-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  fill: var(--text-dim);
+}
+
+.fvp-marker {
+  cursor: pointer;
+}
+
+.fvp-marker circle {
+  fill: #0F172A;
+  stroke: var(--fvp-color);
+  stroke-width: 1.5;
+}
+
+.fvp-marker text {
+  font-size: 9px;
+  font-weight: 800;
+  fill: var(--fvp-color);
+}
+
+.fvp-marker.active circle {
+  fill: var(--fvp-color);
+}
+
+.fvp-marker.active text {
+  fill: #0F172A;
+}
+
+/* A selected step dims everything it does not name. */
+#fvp-svg.fvp-has-active .fvp-node:not(.active),
+#fvp-svg.fvp-has-active .fvp-edge:not(.active) {
+  opacity: 0.28;
+}
+
+.fvp-node.active .fvp-node-box {
+  stroke: var(--fvp-color);
+  stroke-width: 2.5;
+  filter: drop-shadow(0 0 8px var(--fvp-color));
+}
+
+.fvp-node.tone-good.active .fvp-node-box { stroke: #10B981; filter: drop-shadow(0 0 8px #10B981); }
+
+.fvp-edge.active .fvp-edge-line {
+  stroke: var(--fvp-color);
+  stroke-width: 3;
+  stroke-dasharray: 9 6;
+  animation: fvp-dash 0.9s linear infinite;
+}
+
+.fvp-edge.active .fvp-edge-label {
+  fill: var(--fvp-color);
+}
+
+@keyframes fvp-dash {
+  to { stroke-dashoffset: -15; }
+}
+
+/* Left panel */
+.fvp-intro {
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.fvp-intro code,
+.fvp-step-body code {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  color: #FDE68A;
+}
+
+.fvp-section {
+  border-left: 3px solid var(--fvp-color);
+  padding-left: 10px;
+}
+
+.fvp-section-title {
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--fvp-color);
+}
+
+.fvp-section-sub {
+  font-size: 11px;
+  color: var(--text-dim);
+  margin: 2px 0 8px;
+}
+
+.fvp-steps {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fvp-step {
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+}
+
+.fvp-step.active {
+  border-color: var(--fvp-color);
+  background: rgba(30, 41, 59, 0.95);
+}
+
+.fvp-step-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  cursor: pointer;
+}
+
+.fvp-step-head:hover .fvp-step-title {
+  color: #fff;
+}
+
+.fvp-num {
+  flex: none;
+  min-width: 26px;
+  text-align: center;
+  font-size: 10px;
+  font-weight: 800;
+  padding: 2px 4px;
+  border-radius: 4px;
+  border: 1px solid var(--fvp-color);
+  color: var(--fvp-color);
+}
+
+.fvp-step.active .fvp-num {
+  background: var(--fvp-color);
+  color: #0F172A;
+}
+
+.fvp-step-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-main);
+}
+
+.fvp-step-body {
+  padding: 0 10px 10px;
+}

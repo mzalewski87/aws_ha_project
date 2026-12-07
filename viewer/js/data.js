@@ -29,7 +29,14 @@ const ARCHITECTURE_DATA = {
     "fw1-b": "fw-pair-b",
     "untrust-b": "globalprotect-service",
     "apache-a": "spoke1-app",
-    "dc-a": "spoke2-dc"
+    "dc-a": "spoke2-dc",
+    "web-eip": "web-targets",
+    "web-edge": "web-targets",
+    "web1": "web-targets",
+    "web2": "web-targets",
+    "web3": "web-targets",
+    "web4": "web-targets",
+    "web-backends": "web-targets"
   },
 
   // Presentation slides for guided walkthrough
@@ -209,6 +216,7 @@ const ARCHITECTURE_DATA = {
           <li>Origin to <strong>NLB aplikacji</strong>; jego security group wpuszcza <strong>tylko prefiksy origin-facing CloudFront</strong> — nie da się ominąć CloudFront i WAF.</li>
           <li>NLB celuje w pływający VIP <code>10.10.10.100:80</code> aktywnego firewalla.</li>
           <li>Firewall robi <strong>DNAT</strong> do Apache (<code>10.12.0.10</code>) i SNAT na swój trust IP.</li>
+          <li>DNAT i reguła <code>inbound-app</code> przyjmują tylko węzły NLB (<code>app_source_cidrs</code>, podsieci untrust Regionu A): port 80 na EIP firewalla nie prowadzi już do strony, firewall odpowiada 301 na https.</li>
         </ol>
       `
     },
@@ -220,7 +228,7 @@ const ARCHITECTURE_DATA = {
       mgmtPath: "B",
       content: `
         <ul>
-          <li><strong>Panel</strong> (<code>https://panel.&lt;zone&gt;</code>): 2 hosty w 2 AZ w mgmt VPC za własnym ALB, poza ścieżką firewalli. Logowanie AD, topologia obu regionów na żywo z health GA, animowana symulacja polityki (<code>test security-policy-match</code>), testy awarii (HA, twardy, <strong>awaria regionu</strong>) z pomiarem czasów; historia w DynamoDB.</li>
+          <li><strong>Panel</strong> (<code>https://panel.&lt;zone&gt;</code>): 2 hosty w 2 AZ w mgmt VPC za własnym ALB, poza ścieżką firewalli. Logowanie AD, topologia obu regionów na żywo z health GA, animowana symulacja polityki (<code>test security-policy-match</code>), testy awarii (HA, twardy, <strong>awaria regionu</strong>) z pomiarem czasów; historia w DynamoDB. Opcjonalna <strong>zakładka Shell</strong> (<code>panel_web_shell</code>): terminal w przeglądarce przez AWS Session Manager (bez SSH) do hostów panelu i celów web, grupa AD <code>panel-shell</code>, audyt każdej wpisanej linii.</li>
           <li><strong>AWS WAF</strong> na ALB panelu i na CloudFront: geo allow-list (lab: Polska), limit per IP, reguły zarządzane AWS. GP celowo poza WAF.</li>
           <li><strong>Guacamole</strong> (obie ścieżki): RDP w przeglądarce przez ALB + obowiązkowe TOTP; RDP do DC przechodzi przez firewalle.</li>
         </ul>
@@ -235,7 +243,8 @@ const ARCHITECTURE_DATA = {
       content: `
         <ul>
           <li><strong>Advanced IP Defense</strong> (<code>ip_defense_mode = off | alert | block</code>): predefiniowane listy IP PANW (<code>panw-aipd-*</code>, Tor, bullet-proof, high-risk) na górze polityki; <code>alert</code> = allow + log, <code>block</code> = deny wychodzący i przychodzący.</li>
-          <li><strong>Frontier Virtual Patching</strong> (ATP Plus): sygnatury pre-disclosure trzymane w chmurze PANW; firewall pobiera pre-filtr i wysyła pasujące sesje przez <strong>Advanced Forwarding</strong> po werdykt (przepływy 10–12, scenariusz 7). Wymaga na każdej jednostce: licencji ATP Plus (VM-Series: tylko kredyty VM Flex), <strong>PAN-OS 12.2.4+</strong>, contentu 9157-10279+, aktywnego Advanced Forwarding (połączenia z płaszczyzny zarządzania ze źródła <code>127.140.0.0/16</code> potrzebują reguły <code>pae-advanced-forwarding</code>, którą dodaje <code>fvp_enabled</code>), wydania SCM z zakładką FVP i zaznaczonego FVP w profilu Vulnerability Protection z <code>threat_vulnerability_profile</code> (predefiniowany <code>best-practice</code> jest tylko do odczytu; SCM wypycha go z FVP na <code>alert</code>: wykrycie trafia do logu, ruch nie jest blokowany). Strona FVP w panelu pokazuje każde wymaganie tak, jak raportuje je jednostka, i odtwarza demonstracyjny PCAP prawdziwą sesją do Spoke 1. <em>Lab 2026-12-02: żadna jednostka nie ma jeszcze ATP Plus, Advanced Forwarding wyłączone.</em></li>
+          <li><strong>Frontier Virtual Patching</strong> (ATP Plus): sygnatury pre-disclosure trzymane w chmurze PANW; firewall pobiera pre-filtr i wysyła pasujące sesje przez <strong>Advanced Forwarding</strong> po werdykt (przepływy 10–12, scenariusz 7). Wymaga na każdej jednostce: licencji ATP Plus (VM-Series: tylko kredyty VM Flex), <strong>PAN-OS 12.2.4+</strong>, contentu 9157-10279+, aktywnego Advanced Forwarding (połączenia z płaszczyzny zarządzania ze źródła <code>127.140.0.0/16</code> potrzebują reguły <code>pae-advanced-forwarding</code>, którą dodaje <code>fvp_enabled</code>), wydania SCM z zakładką FVP i zaznaczonego FVP w profilu Vulnerability Protection z <code>threat_vulnerability_profile</code> (predefiniowany <code>best-practice</code> jest tylko do odczytu; SCM wypycha go z FVP na <code>alert</code>: wykrycie trafia do logu, ruch nie jest blokowany). Strona FVP w panelu pokazuje każde wymaganie tak, jak raportuje je jednostka, i odtwarza demonstracyjny PCAP prawdziwą sesją do Spoke 1. <em>Lab 2026-12-05: ATP Plus i Advanced Forwarding na wszystkich czterech jednostkach; połączenia PAE przechodzą za rolą aktywną przy failoverze; demonstracyjny exploit jest resetowany i logowany.</em> Zakładka <strong>FVP</strong> pokazuje to bez reszty diagramu.</li>
+          <li><strong>Cele web</strong> (opcjonalnie, przebieg E): WordPress, Drupal, Tomcat + Jenkins i Next.js we własnym spoke (<code>10.15.0.0/16</code>), publikowane jako <code>web1–web4.&lt;strefa&gt;</code> na drugim EIP / pływającym <code>.101</code>; DNAT bez SNAT, SSL Inbound Inspection, reguła <code>inbound-web</code> z <code>lab-threat-prevention</code> — prawdziwe skanowanie z internetu na aktualne oprogramowanie zapełnia log zagrożeń.</li>
           <li><strong>Kontrola tenantów SaaS</strong> (opcjonalnie, <code>saas_tenant_control</code>): SSL Forward Proxy tylko dla kategorii URL z domenami SaaS i wybranych użytkowników GlobalProtect oraz nagłówki ograniczające tenant (Google <code>X-GoogApps-Allowed-Domains</code> zweryfikowany na żywo; Anthropic/ChatGPT przygotowane). Forward-trust CA = podrzędne CA z AD CS. Nagłówki nie trafiają do HTTP/2, więc ALPN jest usuwany; QUIC zablokowany.</li>
         </ul>
       `
@@ -306,6 +315,13 @@ const ARCHITECTURE_DATA = {
         "Testy awarii": "Sync · HA failover (~47 s) · twardy (~7,5 min) · awaria regionu (~8,5 min) · Align · Recover",
         "Zmierzone": "Przejęcie 0,7–7,7 s; portal niedostępny ~5 s na przełączenie",
         "Historia": "DynamoDB <prefix>-panel-runs; jeden test naraz (lease DynamoDB)",
+        "Zakładka Shell (opcjonalnie)": "panel_web_shell: interaktywny terminal (xterm.js przez WebSocket) do hostów z tagiem PanelShell=<prefix> — oba hosty panelu oraz, z celami web, edge i web1–web4 — przez AWS Session Manager (nigdzie nie nasłuchuje SSH); sesja jako ssm-user z sudo",
+        "Dostęp do Shell": "Grupa AD panel-shell (sama nie daje logowania) + logowanie w ciągu ostatnich 30 min; max 2 terminale na użytkownika, 4 na host; koniec po 15 min bezczynności lub 2 h; IAM ssm:StartSession tylko na otagowanych instancjach",
+        "Audyt Shell": "shell_start, każda wpisana linia (shell_input; linie edytowane strzałkami/Tab oznaczone edited) i shell_end w logu audytu; strona Shell pokazuje też adresy celów web i gdzie się logować",
+        "Interfejs Shell": "Hosty na schemacie (para firewalli, TGW, VPC mgmt, web spoke), klik otwiera terminal; powłoka logowania bash (własny dokument Session Managera PanelShell-<prefix>); maksymalizacja, osobna karta, ponowne połączenie, motywy kolorów i rozmiar czcionki",
+        "Hosty jednorazowe": "Oba hosty panelu są budowane od nowa przy każdej zmianie kodu panelu (nowe instancje, nowe IP): nic na nich zainstalowane nie przetrwa. Narzędzia trzymamy na hoście narzędziowym",
+        "Host narzędziowy (opcja)": "enable_tools_host: stały Kali Linux (oficjalny obraz z Marketplace, darmowa subskrypcja) w VPC mgmt, prywatna podsieć .40/24, wyjście przez NAT, bez ruchu przychodzącego; nmap, masscan, wpscan, nikto, whatweb, droopescan, testssl.sh, sqlmap, ffuf, gobuster, nuclei, SecLists, Metasploit instalowane przy pierwszym starcie; Terraform nigdy go nie podmienia (AMI/user_data ignorowane, ochrona przed usunięciem); w zakładce Shell (modules/tools_host)",
+        "Przed zalogowaniem": "Celowo anonimowo: tylko tytuł 'Sign in', bez nazwy produktu, producenta, stopki i śladów frameworka (ciasteczko sid, Server: web, gołe strony błędów), pliki statyczne tylko dla zalogowanych, robots noindex",
         "Terraform": "modules/panel, panel.tf (tylko ścieżka B)"
       }
     },
@@ -321,7 +337,8 @@ const ARCHITECTURE_DATA = {
         "Reguła 1": "geo-allow-only: tylko kraje z waf_allowed_countries (lab: [\"PL\"])",
         "Reguła 2": "Limit per IP 1000 / 5 min",
         "Reguła 3": "Grupy zarządzane AWS: reputacja IP, anonimowe IP, known bad inputs, core rule set, SQLi",
-        "Poza WAF": "GlobalProtect (L4 przez GA / EIP bram)",
+        "Poza WAF": "GlobalProtect (L4 przez GA / EIP bram); opcjonalne cele web web1–web4.<strefa> (własny EIP, zamiast WAF inspekcja Threat Prevention na firewallach)",
+        "Port 80 na EIP firewalla": "Nie prowadzi już do strony testowej z pominięciem CloudFront i WAF: DNAT aplikacji przyjmuje tylko węzły NLB (app_source_cidrs), więc żądanie trafia do samego firewalla, który odpowiada 301 ➔ https://<ten sam host>/ (na żywo 2026-12-07)",
         "Terraform": "modules/waf, waf.tf"
       }
     },
@@ -368,8 +385,8 @@ const ARCHITECTURE_DATA = {
         "Moduł FVP (fvp_enabled)": "Strażnik profilu, reguła pae-advanced-forwarding (127.140.0.0/16, aplikacje paloalto-pae-*), reguła panel-fvp-demo",
         "Stan FVP w labie (2026-12-05)": "ATP Plus na 4 jednostkach (po zmianie profilu Flex i fetch); Advanced Forwarding włączone po usunięciu lokalnego override (PAN-331498): jednostka aktywna ma 4 połączenia ACTIVE, które przy failoverze przechodzą za rolą aktywną; FVP zaznaczone w best-practice-1 (reset-both), demo exploit zablokowany i zalogowany jako Pre-Disclosure Vulnerability Exploit. Predefiniowany best-practice jest wypychany z FVP na alert (logowane, nie blokowane)",
         "Kontrola tenantów SaaS": "Opcjonalnie: deszyfracja kategorii SaaS dla wybranych użytkowników GP, nagłówki tenantów (Google zweryfikowany); ALPN usuwany (brak wstawiania w HTTP/2), QUIC zablokowany",
-        "Cele web (web1–web4)": "Opcjonalnie (enable_web_targets + web_targets_enabled, przebieg E): WordPress, Drupal, Tomcat + Jenkins, Next.js za brzegiem nginx we własnym spoke 10.15/16, publikowane na drugim floating IP .101 z własnym EIP; DNAT bez SNAT (prawdziwy adres klienta), SSL Inbound Inspection certyfikatem wildcard Let's Encrypt, ruch wychodzący spoke tylko 80/443; bieżące wersje, aktualizacje co dzień (OS) i co tydzień (aplikacje). Zweryfikowane na żywo 2026-12-07 (failover z .101 jeszcze nie)",
-        "Demo FVP": "Opcjonalnie (+ panel_fvp_demo): strona panelu z listą wymagań, tym, co raportuje każda jednostka, i sposobem wdrożenia; wgranie PCAP, odtworzenie prawdziwą sesją do Spoke 1, odczyt logu zagrożeń; widok zdarzenia, raport PDF i raport analizy z chmury pobierany z Threat Vault API po Cloud Report ID (usługi detekcji, MITRE ATT&CK, CVE, PCAP, osobny PDF) — klucz API w Secrets Manager; starsze runy zwinięte; opcjonalne oficjalne logo PANW (panel_logo_file, plik spoza repo); opcjonalna zakładka Shell (panel_web_shell): terminal z sudo przez Session Manager, grupa AD panel-shell, audyt każdej linii",
+        "Cele web (web1–web4)": "Opcjonalnie (enable_web_targets + web_targets_enabled, przebieg E): WordPress, Drupal, Tomcat + Jenkins, Next.js za brzegiem nginx we własnym spoke 10.15/16, publikowane na drugim floating IP .101 z własnym EIP; DNAT bez SNAT (prawdziwy adres klienta), SSL Inbound Inspection certyfikatem wildcard Let's Encrypt, ruch wychodzący spoke tylko 80/443; bieżące wersje, aktualizacje co dzień (OS) i co tydzień (aplikacje). Zweryfikowane na żywo 2026-12-07 (failover z .101 jeszcze nie). Szczegóły: wpis Cele web (kliknij web spoke)",
+        "Demo FVP": "Opcjonalnie (+ panel_fvp_demo): strona panelu z listą wymagań, tym, co raportuje każda jednostka, i sposobem wdrożenia; wgranie PCAP, odtworzenie prawdziwą sesją do Spoke 1, odczyt logu zagrożeń; widok zdarzenia, raport PDF i raport analizy z chmury pobierany z Threat Vault API po Cloud Report ID (usługi detekcji, MITRE ATT&CK, CVE, PCAP, osobny PDF) — klucz API w Secrets Manager; starsze runy zwinięte; opcjonalne oficjalne logo PANW (panel_logo_file, plik spoza repo). Opcjonalna zakładka Shell opisana przy panelu admina",
         "Testy": "Prawdziwe sygnatury pre-disclosure nie są dostępne; demo FVP wyzwala panel (opcjonalny moduł)"
       }
     },
@@ -381,7 +398,7 @@ const ARCHITECTURE_DATA = {
       mgmtPath: "B",
       summary: "Wysyła exploit na podatność, która nie ma jeszcze CVE, poprawki producenta ani sygnatury w contencie. Występuje w przepływach FVP i w scenariuszu zero-day.",
       details: {
-        "Cel w labie": "website.<strefa> (CloudFront ➔ WAF ➔ NLB ➔ DNAT na firewallu ➔ Apache, reguła inbound-app z lab-threat-prevention)",
+        "Cel w labie": "website.<strefa> (CloudFront ➔ WAF ➔ NLB ➔ DNAT na firewallu ➔ Apache, reguła inbound-app z lab-threat-prevention); opcjonalnie web1–web4.<strefa> (EIP web ➔ .101 ➔ DNAT do brzegu nginx, reguła inbound-web z lab-threat-prevention)",
         "Co go zatrzymuje bez FVP": "Nic konkretnego: reguły zarządzane WAF i sygnatury z contentu nie znają nieujawnionej podatności",
         "Co go zatrzymuje z FVP": "Pre-filtr oznacza sesję, chmura FVP zwraca werdykt malicious, firewall stosuje akcję dla danej ważności (zalecane reset-both)"
       }
@@ -415,7 +432,7 @@ const ARCHITECTURE_DATA = {
         "Akcja": "Per ważność (critical / high / medium): alert (mirror), reset-* lub default (wstrzymanie do werdyktu), allow (pominięcie)",
         "Metadane w embargo": "Nazwa 'Pre-Disclosure Vulnerability Exploit', kategoria code-execution, CVE 'Unassigned'",
         "Licencja": "Advanced Threat Prevention Plus. VM-Series: tylko przy VM Flex (Software NGFW credits); licencje stałe VM jej nie obsługują",
-        "Stan labu 2026-12-02": "Nieaktywne: wszystkie cztery jednostki po świeżym request license fetch nadal mają tylko Adv Threat Prevention"
+        "Stan labu 2026-12-05": "ATP Plus na 4 jednostkach (po zmianie profilu Flex i request license fetch); FVP zaznaczone w best-practice-1 (reset-both); demonstracyjny exploit zablokowany i zalogowany jako Pre-Disclosure Vulnerability Exploit"
       }
     },
     "pae": {
@@ -432,7 +449,7 @@ const ARCHITECTURE_DATA = {
         "Gdzie (SCM)": "Device Setup ➔ Content-ID ➔ Content Cloud Settings ➔ Enable Advanced Forwarding, w folderze (AWS-HA-Transit ma tę kartę jako Customized)",
         "Lokalny override (PAN-331498)": "Jednostki same zapisują lokalnie conn-pool pae enable no, który wygrywa z pushem; na każdej jednostce scm-gp-local.sh forwarding (set deviceconfig setting conn-pool-settings conn-pool pae enable yes + commit)",
         "Weryfikacja (CLI)": "show paed discovery-status · show paed fqdns · debug dataplane pae show connections list active · show ctd-agent status security-client (WifUpload 'Disabled due to Advanced Forwarding Mode')",
-        "Stan labu 2026-12-02": "Wyłączone; SCM wypycha tylko adres usługi Content Cloud; discovery nigdy nie ruszyło; WifUpload połączony (stary transport)"
+        "Stan labu 2026-12-05": "Włączone po usunięciu lokalnego override (PAN-331498) na każdej jednostce: aktywna ma 4 połączenia ACTIVE, pasywna 0; przy failoverze przechodzą za rolą aktywną (wymuszony failover w Regionie B: nowa aktywna 4 ACTIVE w 39 s)"
       }
     },
     "content-update": {
@@ -630,7 +647,7 @@ const ARCHITECTURE_DATA = {
         "Adresacja VPC": "10.12.0.0/16 (Workload Subnet: 10.12.0.0/24)",
         "Prywatny IP": "10.12.0.10",
         "Routing Egress": "Default route 0.0.0.0/0 skierowany do Transit Gateway (pełna inspekcja)",
-        "Ścieżka dostępu": "CloudFront ➔ NLB ➔ FW DNAT (.100:80) ➔ Apache",
+        "Ścieżka dostępu": "CloudFront ➔ NLB ➔ FW DNAT (.100:80, źródło = tylko węzły NLB) ➔ Apache",
         "Moduł Terraform": "modules/spoke1_app"
       }
     },
@@ -647,6 +664,31 @@ const ARCHITECTURE_DATA = {
         "Replikacja": "AD Multi-Master po Cross-Region TGW Peering",
         "Rola w GP": "Uwierzytelnianie użytkowników VPN przez protokół LDAP (port 389)",
         "Moduł Terraform": "modules/spoke2_dc"
+      }
+    },
+    "web-targets": {
+      id: "web-targets",
+      name: "Cele web web1–web4 (opcjonalnie, ścieżka B)",
+      category: "Workload VPC · wystawione do internetu, z inspekcją",
+      icon: "aws-ec2",
+      mgmtPath: "B",
+      summary: "Cztery popularne stosy wystawione do internetu przez parę firewalli, żeby Threat Prevention (i FVP, gdzie włączone) zbierał logi z prawdziwego skanowania i prób exploitów na aktualne, łatane oprogramowanie. Nic nie jest celowo podatne.",
+      details: {
+        "Włączane przez": "Root enable_web_targets + phase2-scm-config web_targets_enabled (oba domyślnie wyłączone); docs/DEPLOYMENT-SCM.md \"Optional run E\"; wymaga własnej domeny z Let's Encrypt",
+        "VPC": "Własny spoke 10.15.0.0/16 (web_targets_vpc_cidr) na Transit Gateway Regionu A, tablica tras spoke jak Spoke 1/2; jedyna trasa to TGW, więc odpowiedzi i ruch wychodzący idą przez firewalle",
+        "Edge 10.15.0.10": "nginx: TLS z wildcardem Let's Encrypt strefy, routing po Host, przekierowanie HTTP na HTTPS; loguje publiczne adresy klientów",
+        "web1.<strefa> 10.15.0.11": "WordPress (nginx + PHP-FPM + MariaDB); także każda inna nazwa i goły adres IP",
+        "web2.<strefa> 10.15.0.12": "Drupal (Apache + PHP + MariaDB)",
+        "web3.<strefa> 10.15.0.13": "Tomcat 10.1 + Jenkins LTS pod /jenkins",
+        "web4.<strefa> 10.15.0.14": "Next.js (Node.js LTS)",
+        "Publikacja": "Drugi EIP przypięty do drugiego pływającego IP 10.10.10.101 na untrust ENI aktywnej jednostki, umieszczany przez scripts/web-floating-ip.sh; wtyczka HA przenosi go przy failoverze (failover z .101 jeszcze nie testowany)",
+        "Firewall": "loopback.2 trzyma .101; NAT inbound-web-dnat .101 ➔ edge BEZ SNAT (prawdziwy adres klienta we wszystkich logach); reguła inbound-web: 80/443, dowolne App-ID, grupa profili lab-threat-prevention (threat prevention z FVP)",
+        "Inspekcja HTTPS": "Reguła SSL Inbound Inspection decrypt-web-inbound z tym samym wildcardem Let's Encrypt, importowanym do folderu SCM przez scripts/scm-web-cert.sh",
+        "Ruch wychodzący": "Reguła web-egress: spoke wychodzi tylko na 80/443 (pakiety, aktualizacje, SSM); spokes-outbound wyklucza web spoke; nic z niego nie dociera do innych spoke'ów",
+        "Aktualizacje": "OS codziennie (unattended-upgrades), aplikacje co tydzień (WordPress, Drupal, Jenkins, Next.js)",
+        "Shell": "Z panel_web_shell edge i web1–web4 są w zakładce Shell panelu admina (tag PanelShell)",
+        "Zweryfikowane": "2026-12-07 (Region A): wszystkie cztery strony odpowiadają 200 po HTTPS, edge loguje publiczne adresy klientów; jeszcze nie sprawdzone: flaga deszyfracji w logach firewalla i failover HA z .101",
+        "Terraform": "modules/web_targets (root), phase2-scm-config/web.tf"
       }
     }
   },
@@ -699,7 +741,7 @@ const ARCHITECTURE_DATA = {
         },
         {
           title: "Inspekcja i DNAT + SNAT na FW",
-          text: "Reguła inbound-app-dnat tłumaczy cel na IP Apache (10.12.0.10). Kluczowe: FW nakłada też SNAT z adresem interfejsu Trust, aby Apache odesłał odpowiedź do FW, a nie bezpośrednio do NLB (zapobiega asymetrii!).",
+          text: "Reguła inbound-app-dnat (i reguła bezpieczeństwa inbound-app) przyjmuje tylko węzły NLB (app_source_cidrs, 10.10.10.0/23), więc port 80 na EIP firewalla dostaje 301 na https zamiast strony. Tłumaczy cel na IP Apache (10.12.0.10). Kluczowe: FW nakłada też SNAT z adresem interfejsu Trust, aby Apache odesłał odpowiedź do FW, a nie bezpośrednio do NLB (zapobiega asymetrii!).",
           nodes: ["fw1-a", "trust-a"]
         },
         {
@@ -885,6 +927,34 @@ const ARCHITECTURE_DATA = {
           text: "Panel pokazuje, co wróciło do sesji (reset albo odpowiedź) i pasujące wpisy logu zagrożeń z Cloud Report ID; szczegóły w SCM Log Viewer.",
           nodes: ["fw-pair-a", "admin-panel", "scm"] }
       ]
+    },
+    {
+      id: "flow-web-targets",
+      name: "13. Klient z internetu ➔ cele web web1–web4 (opcjonalnie)",
+      color: "#84CC16",
+      mgmtPath: "B",
+      collapseSecurity: true,
+      description: "Opcjonalny przebieg E: web1–web4.<strefa> na drugim EIP. Firewall robi DNAT bez SNAT, deszyfruje przez SSL Inbound Inspection i stosuje Threat Prevention (z FVP), zanim brzeg nginx rozdzieli ruch po Host.",
+      steps: [
+        { title: "Klient ➔ EIP web",
+          text: "Klient z internetu (albo skaner) rozwiązuje web1–web4.<strefa> na EIP web. Jest on przypięty do drugiego pływającego IP 10.10.10.101 na untrust ENI aktywnej jednostki (loopback.2), więc idzie za rolą aktywną jak .100. Bez CloudFront i WAF: inspekcja odbywa się na firewallach.",
+          nodes: ["web-user", "web-eip", "fw-pair-a"] },
+        { title: "DNAT bez SNAT",
+          text: "NAT inbound-web-dnat tłumaczy .101 na edge 10.15.0.10 i zostawia publiczny adres klienta, więc firewall, edge i aplikacje logują prawdziwe źródło. Reguła inbound-web wpuszcza 80/443 z dowolnym App-ID.",
+          nodes: ["web-eip", "fw-pair-a"] },
+        { title: "SSL Inbound Inspection + Threat Prevention",
+          text: "Reguła decrypt-web-inbound deszyfruje HTTPS tym samym wildcardem Let's Encrypt, który serwuje edge; grupa profili lab-threat-prevention (threat prevention z FVP, gdzie włączone) sprawdza żądania. Znany wzorzec exploita daje wpis w logu zagrożeń.",
+          nodes: ["fw-pair-a", "threat-prevention"] },
+        { title: "TGW ➔ web spoke ➔ edge",
+          text: "Sesja wychodzi z trust ENI przez TGW Regionu A do web spoke (10.15.0.0/16, tablica tras spoke). Brzeg nginx kończy TLS, przekierowuje HTTP na HTTPS i rozdziela po Host.",
+          nodes: ["fw-pair-a", "tgw-a", "web-edge"] },
+        { title: "Edge ➔ backend",
+          text: "web1 WordPress (10.15.0.11), web2 Drupal (.12), web3 Tomcat 10.1 + Jenkins pod /jenkins (.13), web4 Next.js (.14). Bieżące wersje: OS aktualizowany codziennie, aplikacje co tydzień.",
+          nodes: ["web-edge", "web-backends"] },
+        { title: "Powrót przez firewall",
+          text: "Jedyną trasą spoke jest TGW, więc odpowiedź wraca przez tę samą aktywną jednostkę (która pośredniczy w sprawdzanej sesji TLS) i wychodzi z EIP web. Własny ruch wychodzący spoke jest ograniczony do 80/443 (reguła web-egress); spokes-outbound go wyklucza.",
+          nodes: ["web-backends", "web-edge", "tgw-a", "fw-pair-a", "web-eip", "web-user"] }
+      ]
     }
   ],
 
@@ -1059,6 +1129,144 @@ const ARCHITECTURE_DATA = {
           affectedNodes: ["fw-pair-a", "content-update"] }
       ]
     }
-  ]
+  ],
+
+  // Osobny tryb FVP (rysuje js/fvp.js; geometria tam, teksty tutaj).
+  // Fakty wyłącznie z wpisów powyżej i docs/DEPLOYMENT-SCM.md.
+  fvpView: {
+    title: "Frontier Virtual Patching",
+    intro: "Tylko to, czego potrzebuje FVP, na dwóch diagramach: <strong>A</strong> jak exploit na nieujawnioną podatność dociera do pary firewalli i co się dzieje z FVP i bez niego; <strong>B</strong> jak aktywna jednostka rozmawia z chmurą Palo Alto Networks. Ścieżka B, opcjonalne moduły <code>fvp_enabled</code> (+ cele web). Kliknij krok, żeby go podświetlić, a prostokąt, żeby otworzyć szczegóły.",
+    groups: {
+      "g-ha": "Para HA VM-Series · Region A",
+      "g-cloud": "CHMURA PALO ALTO NETWORKS (TCP 443)"
+    },
+    nodes: {
+      "atk": { title: "Atakujący (internet)", lines: ["Exploit na nieujawnioną podatność:", "bez CVE, bez poprawki, bez sygnatury w contencie"], comp: "attacker" },
+      "entry-cf": { title: "CloudFront + WAF ➔ NLB aplikacji", lines: ["https://website.<strefa>", "NLB ➔ pływający .100 · NAT inbound-app-dnat", "inbound-app: źródło tylko węzły NLB", "reguły zarządzane WAF: brak wzorca"], comp: "cloudfront" },
+      "entry-web": { title: "EIP web ➔ pływający .101", lines: ["web1–web4.<strefa> (opcja, przebieg E)", "loopback.2 · NAT inbound-web-dnat, bez SNAT", "reguła inbound-web · 80/443", "SSL Inbound Inspection (decrypt-web-inbound)"], comp: "web-targets" },
+      "fw-active": { title: "VM-Series · jednostka AKTYWNA", lines: ["Obie reguły mają grupę profili", "lab-threat-prevention: Advanced Threat", "Prevention (sygnatury z contentu)"], inner: ["Pre-filtr FVP", "w profilu Vulnerability Protection"], comp: "threat-prevention" },
+      "fw-passive": { title: "VM-Series · jednostka PASYWNA", lines: ["Bez połączeń PAE; po failoverze otwiera je nowa jednostka aktywna"], comp: "fw-pair-a" },
+      "tgt-apache": { title: "Spoke 1 · Apache 10.12.0.10", lines: ["Origin website.<strefa> (port 80)", "przez TGW, DNAT + SNAT na firewallu"], comp: "spoke1-app" },
+      "tgt-web": { title: "Web spoke · brzeg nginx 10.15.0.10", lines: ["rozdziela po Host: web1 WordPress, web2 Drupal,", "web3 Tomcat + Jenkins, web4 Next.js", "prawdziwy adres klienta w każdym logu"], comp: "web-targets" },
+      "out-fvp": { title: "Z FVP (reset-both)", lines: ["Werdykt malicious ➔ reset obu stron; serwer nie dostaje exploita. Log zagrożeń: Pre-Disclosure Vulnerability Exploit, Threat ID + Cloud Report ID"], comp: "fvp-cloud" },
+      "out-nofvp": { title: "Bez FVP (tylko ATP)", lines: ["Sesja przechodzi i dociera do serwera: sygnatury w contencie nie ma, dopóki producent nie ujawni podatności. FVP na 'alert': sesja trwa (mirror), ale detekcja trafia do logu."], comp: "attacker" },
+      "a-pill": { title: "⇅ werdykt z chmury FVP przez PAE (panel B)", comp: "pae" },
+      "b-fw": { title: "Aktywny VM-Series · data plane", lines: ["pre-filtr FVP sprawdza każdą sesję", "licencja ATP Plus (VM Flex)", "log zagrożeń ➔ firewall + SCM"], comp: "threat-prevention" },
+      "b-pae": { title: "Advanced Forwarding (PAE)", lines: ["pula połączeń TLS z data plane", "przez mgmt: źródło 127.140.0.0/16", "reguła pae-advanced-forwarding", "discovery: pae-discovery.hawkeye…"], comp: "pae" },
+      "b-cloud": { title: "Chmura FVP · werdykt", lines: ["cds.fvp.tpcloud.paloaltonetworks.com", "sygnatury vaulted (nie trafiają na firewalle)", "malicious ➔ Threat ID + Cloud Report ID"], comp: "fvp-cloud" },
+      "b-research": { title: "Pipeline badawczy FVP", lines: ["NOVA (frontier AI na open source)", "Critical Defense Program · clearinghouses", "exploity PoC ➔ zwalidowane sygnatury"], comp: "fvp-research" },
+      "b-panel": { title: "Panel admina · strona FVP", lines: ["wymagania per jednostka, na żywo", "czyta log zagrożeń (Cloud Report ID)"], comp: "admin-panel" },
+      "b-prereq": { title: "Wymagania na każdej jednostce", lines: ["ATP Plus (VM Flex) · PAN-OS 12.2.4+", "content 9157-10279+ · Advanced Forwarding", "FVP zaznaczone w profilu · push"], comp: "threat-prevention" },
+      "b-storage": { title: "storage.googleapis.com", lines: ["pobranie pre-filtra i sygnatur", "aktualizacja w ciągu godzin, bez contentu"], comp: "fvp-cloud" },
+      "b-content": { title: "Content update (po ujawnieniu)", lines: ["nadany CVE · ten sam Threat ID", "kopia w chmurze do 7 dni"], comp: "content-update" },
+      "b-tv": { title: "Threat Vault API", lines: ["raport analizy z chmury po Cloud Report ID"], comp: "threat-prevention" }
+    },
+    edgeLabels: {
+      "a-cf-fw": ".100",
+      "a-web-fw": ".101",
+      "a-fw-fvp": "reset-both",
+      "a-web-nofvp": "dociera do serwera",
+      "b-pae-cloud": "werdykt",
+      "b-research-cloud": "nowe",
+      "b-storage-fw": "pobranie pre-filtra",
+      "b-research-content": "ujawnienie",
+      "b-panel-fw": "XML API",
+      "b-panel-tv": "raport po Cloud Report ID"
+    },
+    panels: [
+      {
+        id: "a",
+        title: "A · PRZEBIEG ATAKU",
+        subtitle: "Exploit z internetu do serwera za parą VM-Series",
+        steps: [
+          {
+            title: "Exploit bez sygnatury",
+            text: "Atakujący wysyła exploit na podatność, która nie ma CVE, poprawki producenta, a więc i sygnatury w contencie: do <code>website.&lt;strefa&gt;</code> (CloudFront + WAF) albo do <code>web1–web4.&lt;strefa&gt;</code> (EIP web). Reguły zarządzane WAF i sygnatury Vulnerability Protection z contentu nie mają czego dopasować.",
+            nodes: ["atk", "entry-cf", "entry-web"],
+            edges: ["a-atk-cf", "a-atk-web"]
+          },
+          {
+            title: "Wejście na aktywny firewall",
+            text: "Strona: CloudFront ➔ NLB aplikacji ➔ pływający <code>.100</code>; NAT <code>inbound-app-dnat</code> i reguła <code>inbound-app</code> przyjmują tylko węzły NLB. Cele web: EIP web ➔ pływający <code>.101</code> na <code>loopback.2</code>; NAT <code>inbound-web-dnat</code> bez SNAT, reguła <code>inbound-web</code> (80/443); HTTPS deszyfruje SSL Inbound Inspection (<code>decrypt-web-inbound</code>). Oba pływające IP są na jednostce aktywnej.",
+            nodes: ["entry-cf", "entry-web", "fw-active"],
+            edges: ["a-cf-fw", "a-web-fw"]
+          },
+          {
+            title: "Trafienie pre-filtra w data plane",
+            text: "Obie reguły mają grupę profili <code>lab-threat-prevention</code>, której profil Vulnerability Protection ma zaznaczone FVP. Data plane sprawdza sesję pre-filtrem pobranym z chmury FVP; sesje niepasujące nie mają dodatkowego narzutu.",
+            nodes: ["fw-active"],
+            edges: []
+          },
+          {
+            title: "Sesja wstrzymana, werdykt z chmury",
+            text: "Przy akcji blokującej (reset-both) firewall wstrzymuje sesję (tryb forwarding) i wysyła ją przez Advanced Forwarding do chmury FVP, która odpowiada werdyktem (panel B, kroki B2 i B4). Połączenia PAE ma tylko jednostka aktywna; przy failoverze przechodzą za rolą aktywną.",
+            nodes: ["fw-active", "a-pill", "fw-passive"],
+            edges: ["a-pill-fw"]
+          },
+          {
+            title: "Bez FVP: exploit dociera do serwera",
+            text: "Z samym Advanced Threat Prevention sesja przechodzi regułę i dociera do Apache albo do web spoke: sygnatury w contencie nie ma, dopóki producent nie ujawni podatności. Przy FVP na <code>alert</code> sesja też trwa (tryb mirror), ale detekcja trafia do logu.",
+            nodes: ["fw-active", "tgt-apache", "tgt-web", "out-nofvp"],
+            edges: ["a-fw-apache", "a-fw-web", "a-web-nofvp"]
+          },
+          {
+            title: "Z FVP: reset-both i log zagrożeń",
+            text: "Werdykt malicious: firewall resetuje obie strony i serwer nie dostaje exploita. Log zagrożeń: <strong>Pre-Disclosure Vulnerability Exploit</strong>, ważność wg sygnatury, unikalny Threat ID i Cloud Report ID, na firewallu i w SCM (Log Viewer, Activity Insights ➔ Pre-Disclosure Exploits).",
+            nodes: ["fw-active", "out-fvp"],
+            edges: ["a-fw-fvp"]
+          }
+        ]
+      },
+      {
+        id: "b",
+        title: "B · KOMUNIKACJA Z CHMURĄ",
+        subtitle: "Jak aktywna jednostka rozmawia z chmurą Palo Alto Networks",
+        steps: [
+          {
+            title: "Wymagania na każdej jednostce",
+            text: "Licencja ATP Plus (VM-Series: tylko z kredytami VM Flex; licencje stałe VM jej nie obsługują), PAN-OS 12.2.4+, content 9157-10279+, aktywne Advanced Forwarding, FVP zaznaczone w profilu Vulnerability Protection, push. Strona FVP w panelu pokazuje każdy punkt tak, jak raportuje go jednostka.",
+            nodes: ["b-prereq", "b-fw"],
+            edges: []
+          },
+          {
+            title: "Advanced Forwarding (PAE)",
+            text: "Pula połączeń TLS otwieranych bezpośrednio z data plane (zastępuje stary klient WifUpload). Discovery (<code>pae-discovery.hawkeye.services-edge.paloaltonetworks.com</code>) przydziela regionalny adres usługi. Przez interfejs mgmt połączenia mają źródło <code>127.140.0.0/16</code> i przechodzą przez politykę: reguła <code>pae-advanced-forwarding</code> (aplikacje <code>paloalto-pae-discovery-service</code>, <code>paloalto-pae-service</code>, <code>paloalto-chs-service</code>). Lokalny override, który jednostki same zapisują (PAN-331498), jest usuwany na każdej jednostce.",
+            nodes: ["b-fw", "b-pae"],
+            edges: ["b-fw-pae"]
+          },
+          {
+            title: "Pobranie pre-filtra i sygnatur",
+            text: "Po włączeniu FVP i pushu firewall pobiera pre-filtr z <code>storage.googleapis.com</code> (TCP 443). Nowe sygnatury aktualizują go w ciągu godzin: bez wydania contentu i bez commita.",
+            nodes: ["b-storage", "b-fw"],
+            edges: ["b-storage-fw"]
+          },
+          {
+            title: "Werdykt",
+            text: "Pasująca sesja trafia do <code>cds.fvp.tpcloud.paloaltonetworks.com</code>. Chmura sprawdza ją sygnaturami vaulted, których logika nie opuszcza chmury. Malicious = wpis w logu zagrożeń z unikalnym Threat ID i Cloud Report ID; benign = brak wpisu. Akcja per ważność: alert, reset-*, default (wstrzymanie do werdyktu) albo allow.",
+            nodes: ["b-fw", "b-pae", "b-cloud"],
+            edges: ["b-fw-pae", "b-pae-cloud"]
+          },
+          {
+            title: "Skąd biorą się sygnatury",
+            text: "NOVA (modele frontier AI skanujące krytyczny kod open source), Critical Defense Program (kanały pre-disclosure producentów) i branżowe clearinghouses. Zautomatyzowany pipeline buduje exploity proof-of-concept i zabezpieczenia przyczyny źródłowej, walidowane pod kątem technik unikania.",
+            nodes: ["b-research", "b-cloud"],
+            edges: ["b-research-cloud"]
+          },
+          {
+            title: "Raport analizy z chmury (Threat Vault)",
+            text: "Panel admina czyta log zagrożeń z firewalla (Cloud Report ID) i pobiera raport analizy z chmury z Threat Vault API po tym ID: usługi detekcji, MITRE ATT&amp;CK, CVE, PCAP. Klucz API jest w Secrets Manager. Firewalle nie pobiorą tego raportu przez PAN-OS.",
+            nodes: ["b-panel", "b-fw", "b-tv"],
+            edges: ["b-panel-fw", "b-panel-tv"]
+          },
+          {
+            title: "Ujawnienie ➔ zwykły content update",
+            text: "Producent ujawnia podatność: sygnatura dostaje CVE i pełne metadane i trafia do zwykłego wydania Apps+Threats z <strong>tym samym Threat ID</strong>, więc wyjątki dalej działają. Chmura trzyma ją do 7 dni po wydaniu dla jednostek, które są w tyle, potem ją usuwa.",
+            nodes: ["b-research", "b-content", "b-fw"],
+            edges: ["b-research-content"]
+          }
+        ]
+      }
+    ]
+  }
 };
 const ARCHITECTURE_DATA_PL = ARCHITECTURE_DATA;
