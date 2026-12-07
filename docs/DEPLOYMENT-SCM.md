@@ -1184,6 +1184,12 @@ Virtual Patching where it is on, meet real scanning and exploit traffic:
 | `web4.<zone>` | Next.js (App Router, server action, route handler), Node.js LTS | `10.15.0.14` |
 | (edge) | nginx: TLS with the zone wildcard, routing by `Host` | `10.15.0.10` |
 
+Live-verified 2026-12-07 (Region A): all four sites answer 200 over HTTPS with the Let's Encrypt
+chain (checked from a cloud host; a corporate decrypting proxy on the client shows its own
+issuer instead), the edge logs public client addresses, and the first unknown scanners arrived
+minutes after publication (the names appear in Certificate Transparency logs). Not yet checked:
+the decryption flag in the firewall logs, and an HA failover with .101.
+
 Nothing is deliberately vulnerable. OS updates come from unattended-upgrades every day (reboot at
 04:30 when a kernel needs it); `web-update.timer` updates the applications every Sunday (WordPress
 core, plugins and themes, Drupal core, the Jenkins WAR, next/react). What the firewall catches is
@@ -1206,8 +1212,10 @@ using the same Let's Encrypt wildcard the edge serves. The firewall, the edge
 
 ```bash
 # 0) Prerequisites: enable_custom_domain + custom_domain_cert_mode = "letsencrypt", path B.
-#    One more EIP in Region A: check the quota (Service Quotas, EC2 "EC2-VPC Elastic IPs",
-#    L-0263D0A3) before the apply.
+#    One more VPC and one more EIP in Region A. The default quota of 5 VPCs per region is
+#    already full with the lab's 4 VPCs + the default VPC (hit live: VpcLimitExceeded); request
+#    10 first (Service Quotas: vpc L-F678F1CE; EIPs ec2 L-0263D0A3). Both were approved
+#    automatically in about 13 minutes.
 # 1) Root terraform.tfvars: enable_web_targets = true (with panel_web_shell = true the five hosts
 #    also show up in the panel's Shell tab). Then apply.
 terraform apply
