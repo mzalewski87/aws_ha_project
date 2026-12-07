@@ -678,7 +678,9 @@ replaces the NLB; CloudFront follows the new name in the same apply.
 - Port 80 on the firewall EIP (directly, or `http://gp.<zone>` through GA) no longer reaches the
   test page: `inbound-app-dnat` / `inbound-app` accept only the app NLB's nodes
   (`app_source_cidrs`, the Region A untrust subnets; the NLB does not preserve the client
-  address), so the page is reachable only through CloudFront and WAF. Use `https://website.<zone>`; for a redirect on `http://gp.<zone>` see
+  address), so the page is reachable only through CloudFront and WAF. Port 80 on the EIP now
+  lands on the firewall itself, which answers `301 -> https://<same host>/` (seen live
+  2026-12-07). Use `https://website.<zone>`; for a redirect on `http://gp.<zone>` see
   `enable_http_redirect`.
 - Guacamole's ALB can take the same module (`modules/waf`, scope REGIONAL) if wanted.
 
