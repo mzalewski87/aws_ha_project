@@ -932,8 +932,13 @@ threat log for that destination.
   techniques (linked to attack.mitre.org), CVE table, plus downloads of the raw JSON and, for
   operators, the sample PCAP (`GET .../atp/reports/pcaps`). The PDF gets the same section. A
   report is stored in the runs table after the first successful fetch (the key has a daily
-  quota); *Ask Threat Vault again* (operators) refreshes it. Threat Vault may need a few minutes
-  after the detection ("no report for this id yet", *Check again*). The live answer for an FVP
+  quota); *Ask Threat Vault again* (operators) refreshes it. A fresh detection's report appears
+  in Threat Vault 1-2 minutes later, and until then the API answers **HTTP 500** `{"success":
+  false, "message": "Failed to query Threat Vault API"}` (the same as for any unknown id; seen
+  2026-12-07), not 404. The panel treats exactly that answer as "still generating": the event
+  view shows a progress bar and checks again by itself every 3 s for 2 minutes, then every 10 s,
+  and stops after 10 minutes or when the view is closed; pending answers are reused for 2 s so
+  several open tabs do not multiply the calls. Any other 5xx is shown as an error. The live answer for an FVP
   detection (2026-12-07) matches neither the published schema nor the example: the report sits in
   `data.reports.reports[]`, and `detection_results` lists the *Frontier Virtual Patching Service*
   with its verdict, detection time and signature results (threat name, signature id, severity,

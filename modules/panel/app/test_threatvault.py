@@ -130,6 +130,15 @@ class Fetch(unittest.TestCase):
             self.assertEqual(tv._when(ts), "2026-12-05 10:25:53 UTC")
         self.assertEqual(tv._when("n/a"), "n/a")
 
+    def test_500_failed_to_query_means_not_there_yet(self):
+        # what Threat Vault answers for an id it has no report for (yet), seen live 2026-12-07
+        nope = {"success": False, "message": "Failed to query Threat Vault API"}
+        self.assertEqual(tv.fetch_report("k", RID, Http(Resp(500, nope, ctype="application/json"))), (None, {}))
+        self.assertIsNone(tv.fetch_pcap("k", RID, Http(Resp(500, nope, content=b"{}", ctype="application/json")))[0])
+        for other in ({"success": False, "message": "database down"}, None):     # any other 500 stays an error
+            with self.assertRaises(tv.TVError):
+                tv.fetch_report("k", RID, Http(Resp(500, other)))
+
     def test_no_report_yet(self):
         self.assertEqual(tv.fetch_report("k", RID, Http(Resp(200, {"success": True, "data": []})))[0], None)
         self.assertEqual(tv.fetch_report("k", RID, Http(Resp(404)))[0], None)

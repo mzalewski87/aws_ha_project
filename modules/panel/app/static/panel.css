@@ -114,3 +114,10 @@ a.chip.mitre { border-color: var(--info); color: var(--info); text-decoration: n
 .atp .sig { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: .3rem .6rem; margin: .4rem 0; }
 .atp .sig p { margin: .2rem 0; }
 .chip.sev { border-color: var(--bad); color: var(--bad); font-weight: 600; }
+.bar.indet { position: relative; }
+.bar.indet > div { position: absolute; width: 30%; animation: indet 1.3s ease-in-out infinite; }
+.bar.indet.failed > div { animation: none; width: 100%; }
+@keyframes indet { from { left: -30%; } to { left: 100%; } }
+.atp.fresh { animation: arrive 1.6s ease-out; }
+@keyframes arrive { from { box-shadow: 0 0 0 4px var(--live); } to { box-shadow: 0 0 0 0 transparent; } }
+@media (prefers-reduced-motion: reduce) { .bar.indet > div { animation: none; width: 100%; opacity: .5; } .atp.fresh { animation: none; } }

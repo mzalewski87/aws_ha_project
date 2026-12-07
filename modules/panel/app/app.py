@@ -1057,10 +1057,15 @@ def fvp_entry(run_id, idx):
     return run, logs[idx]
 
 
-def atp_report(entry, refresh=False):
+_atp_pending = {}  # report id -> (time asked, answer): pending answers are reused for 2 s
+
+
+def atp_report(entry, refresh=False, started=None):
     """{status, message, report, summary, quota, fetched, cached} for the entry's Cloud Report ID.
-    status: ok | pending (Threat Vault has nothing yet) | no-id | no-key | error."""
+    status: ok | pending (Threat Vault has nothing yet: a fresh detection takes 1-2 minutes) |
+    no-id | no-key | error. `started` (the run's start) adds "age" so the page can show it."""
     rid = tv.cloud_report_id(entry)
+    age = int(time.time() - started) if started else None
     if not rid:
         return {"status": "no-id", "message": "This log entry has no Cloud Report ID."}
     if not refresh:
@@ -1070,6 +1075,9 @@ def atp_report(entry, refresh=False):
             hit = None
         if hit and hit.get("report"):
             return {**hit, "status": "ok", "cached": True, "summary": tv.summarize(hit["report"])}
+    seen = _atp_pending.get(rid)
+    if not refresh and seen and time.time() - seen[0] < 2:   # several tabs polling the same report
+        return {**seen[1], "age": age}
     key, state = threat_vault_key()
     if not key:
         return {"status": "no-key", "report_id": rid,
@@ -1079,8 +1087,11 @@ def atp_report(entry, refresh=False):
     except tv.TVError as exc:
         return {"status": "error", "report_id": rid, "message": str(exc)}
     if not report:
-        return {"status": "pending", "report_id": rid, "quota": quota,
-                "message": "Threat Vault has no report for this id yet (it can take a few minutes)."}
+        out = {"status": "pending", "report_id": rid, "quota": quota,
+               "message": "Threat Vault is still generating the report (usually 1-2 minutes after the detection)."}
+        _atp_pending[rid] = (time.time(), out)
+        return {**out, "age": age}
+    _atp_pending.pop(rid, None)
     doc = {"report_id": rid, "report": report, "fetched": time.time(), "quota": quota, "started": time.time()}
     FVP_STORE.put_atp(rid, doc)
     return {**doc, "status": "ok", "cached": False, "summary": tv.summarize(report)}
@@ -1308,12 +1319,12 @@ def fvp_atp(run_id, idx):
     ?refresh=1 asks Threat Vault again (operators only: it spends the organisation's quota)."""
     if not logged_in():
         abort(401)
-    _, entry = fvp_entry(run_id, idx)
+    run, entry = fvp_entry(run_id, idx)
     refresh = request.args.get("refresh") == "1" and session.get("role") == "operator"
-    out = atp_report(entry, refresh=refresh)
+    out = atp_report(entry, refresh=refresh, started=run.get("started"))
     if out["status"] == "ok" and not out.get("cached"):
         audit("fvp_atp_fetch", run=run_id, entry=idx)
-    return jsonify({k: out.get(k) for k in ("status", "message", "report_id", "summary", "quota", "fetched", "cached")})
+    return jsonify({k: out.get(k) for k in ("status", "message", "report_id", "summary", "quota", "fetched", "cached", "age")})
 
 
 @app.get("/fvp/atp/<run_id>/<int:idx>.json")

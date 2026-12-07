@@ -159,6 +159,27 @@ class Route(unittest.TestCase):
         self.assertEqual(json.loads(raw.data)["report_id"], "ab" * 32)
         self.assertEqual(pdf.status_code, 200)
 
+    def test_atp_pending_is_reused_briefly_and_carries_age(self):
+        from unittest import mock
+        A = self.A
+        A._atp_pending.clear()
+        calls = []
+
+        def fake(key, rid, http):
+            calls.append(rid)
+            return None, {}
+        with mock.patch.object(A, "threat_vault_key", return_value=("k", "set")), \
+                mock.patch.object(A.tv, "fetch_report", side_effect=fake):
+            a = self.get(f"/fvp/atp/{RUN['id']}/0").get_json()
+            b = self.get(f"/fvp/atp/{RUN['id']}/0").get_json()       # within 2 s: no second Threat Vault call
+            with mock.patch.object(A.time, "time", return_value=time.time() + 3):
+                self.get(f"/fvp/atp/{RUN['id']}/0")                    # later: asks again
+        self.assertEqual((a["status"], b["status"]), ("pending", "pending"))
+        self.assertIn("generating", a["message"])
+        self.assertIsInstance(a["age"], int)
+        self.assertEqual(len(calls), 2)
+        A._atp_pending.clear()
+
     def test_atp_pcap_operators_only(self):
         c = self.A.app.test_client()
         with c.session_transaction(base_url="https://panel.local") as s:

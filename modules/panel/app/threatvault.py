@@ -57,6 +57,8 @@ def limits(headers):
 
 
 def _raise_for(resp):
+    if _not_there_yet(resp):
+        return
     if resp.status_code in (401, 403):
         raise TVError(f"Threat Vault rejected the API key (HTTP {resp.status_code}): check the key in the "
                       "panel's Threat Vault secret and that the ATP subscription is active")
@@ -66,6 +68,21 @@ def _raise_for(resp):
         return
     if resp.status_code >= 400:
         raise TVError(f"Threat Vault answered HTTP {resp.status_code}")
+
+
+def _not_there_yet(resp):
+    """Threat Vault answers an id it has no report for (yet) with HTTP 500 and
+    {"success": false, "message": "Failed to query Threat Vault API"} (seen 2026-12-07 for random
+    ids, and for a fresh FVP detection during its first 1-2 minutes), not with 404 or an empty
+    list. That answer means "not there yet"; any other 5xx stays an error."""
+    if resp.status_code != 500:
+        return False
+    try:
+        body = resp.json()
+    except ValueError:
+        return False
+    return isinstance(body, dict) and body.get("success") is False and \
+        "failed to query threat vault" in str(body.get("message", "")).lower()
 
 
 def fetch_report(key, rid, http):
@@ -81,7 +98,7 @@ def fetch_report(key, rid, http):
         raise TVError(f"Threat Vault not reachable: {type(exc).__name__}")
     _raise_for(resp)
     quota = limits(resp.headers)
-    if resp.status_code == 404:
+    if resp.status_code == 404 or _not_there_yet(resp):
         return None, quota
     try:
         body = resp.json()

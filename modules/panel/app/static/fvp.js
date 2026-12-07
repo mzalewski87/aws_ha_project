@@ -126,18 +126,50 @@
     return el;
   }
 
-  function load(r, i, refresh, el) {
+  // A fresh detection's report appears in Threat Vault 1-2 minutes later; until then the panel
+  // answers "pending" and the page checks again by itself: every 3 s for 2 minutes, then every
+  // 10 s, and stops after 10 minutes (the key has a daily quota). Polling stops as soon as the
+  // event view is closed.
+  var polls = {};   // "run id|index" -> {first: ms, checks: n, timer}
+  var FAST = 3000, FAST_FOR = 120000, SLOW = 10000, GIVE_UP = 600000;
+
+  function load(r, i, refresh, el, quiet) {
     var k = r.id + '|' + i;
-    atp[k] = {status: 'loading'};
-    fill(el, r, i, atp[k]);
+    if (!quiet) {
+      if (polls[k] && polls[k].timer) clearTimeout(polls[k].timer);
+      polls[k] = {first: Date.now(), checks: 0};
+      atp[k] = {status: 'loading'};
+      fill(el, r, i, atp[k]);
+    }
     fetch(base(r, i) + (refresh ? '?refresh=1' : ''), {credentials: 'same-origin'}).then(function (x) {
       if (!x.ok) throw new Error('HTTP ' + x.status);
       return x.json();
     }).then(function (d) { atp[k] = d; }).catch(function (e) {
       atp[k] = {status: 'error', message: 'The panel could not ask for the report (' + e.message + ').'};
     }).then(function () {
+      var p = polls[k] || (polls[k] = {first: Date.now(), checks: 0});
+      p.checks += 1;
       var cur = document.getElementById(boxId(r, i));  // the view may have been redrawn meanwhile
-      if (cur) fill(cur, r, i, atp[k]);
+      var d = atp[k];
+      if (d.status === 'pending') {
+        d.waited = Date.now() - p.first;
+        d.checks = p.checks;
+        if (!cur) { delete polls[k]; delete atp[k]; return; }   // view closed: stop, ask again on reopen
+        if (d.waited < GIVE_UP) {
+          d.next = d.waited < FAST_FOR ? FAST : SLOW;
+          p.timer = setTimeout(function () {
+            var c = document.getElementById(boxId(r, i));
+            if (c) load(r, i, false, c, true); else { delete polls[k]; delete atp[k]; }
+          }, d.next);
+        } else {
+          d.gaveUp = true;
+          delete polls[k];
+        }
+      } else {
+        if (quiet && d.status === 'ok') d.fresh = true;   // it just arrived: highlight it once
+        delete polls[k];
+      }
+      if (cur) fill(cur, r, i, d);
     });
   }
 
@@ -179,10 +211,29 @@
   function fill(el, r, i, d) {
     clear(el);
     el.appendChild(h('h4', {}, 'Cloud analysis report (Threat Vault)'));
+    el.className = 'atp' + (d.fresh ? ' fresh' : '');
+    d.fresh = false;
     if (d.status === 'loading') { el.appendChild(h('p', {'class': 'muted'}, 'Asking Threat Vault…')); return; }
+    if (d.status === 'pending') {
+      el.appendChild(h('p', {}, d.message || 'Threat Vault is still generating the report.'));
+      var bar = h('div', {'class': 'bar indet' + (d.gaveUp ? ' failed' : '')});
+      bar.appendChild(h('div'));
+      el.appendChild(bar);
+      var secs = Math.round((d.waited || 0) / 1000);
+      el.appendChild(h('p', {'class': 'muted'}, (d.gaveUp ? 'Stopped checking after ' + Math.round(GIVE_UP / 60000) + ' minutes' :
+        'Checking again automatically every ' + Math.round((d.next || FAST) / 1000) + ' s') +
+        ' · ' + (d.checks || 1) + (d.checks === 1 ? ' check' : ' checks') + ' · waiting ' + secs + ' s' +
+        (d.age !== null && d.age !== undefined ? ' · the demo run started ' + d.age + ' s ago' : '')));
+      if (d.gaveUp) {
+        var retry = h('button', {type: 'button'}, 'Check again');
+        retry.addEventListener('click', function () { load(r, i, false, el); });
+        el.appendChild(retry);
+      }
+      return;
+    }
     if (d.status !== 'ok') {
       el.appendChild(h('p', {'class': d.status === 'error' ? 'err' : 'muted'}, d.message || d.status));
-      if (d.status === 'pending' || d.status === 'error') {
+      if (d.status === 'error') {
         var again = h('button', {type: 'button'}, 'Check again');
         again.addEventListener('click', function () { load(r, i, false, el); });
         el.appendChild(again);
