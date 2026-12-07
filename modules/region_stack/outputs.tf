@@ -211,3 +211,8 @@ output "tools_host" {
     ami_id      = module.tools_host[0].ami_id
   } : null
 }
+
+output "panel_log_groups" {
+  description = "Panel CloudWatch log groups {audit, sessions} (null without the panel)."
+  value       = local.create_panel ? module.panel[0].log_groups : null
+}

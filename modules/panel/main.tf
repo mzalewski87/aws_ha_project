@@ -218,6 +218,7 @@ resource "aws_ssm_parameter" "topology" {
     fw_ips = var.fw_mgmt_ips
     }, var.fvp_demo_target == "" ? {} : { fvp = { enabled = true, target = var.fvp_demo_target, port = 80, tv_secret = aws_secretsmanager_secret.threatvault[0].name } },
     var.web_shell ? { shell = { tag = var.name_prefix, document = aws_ssm_document.shell[0].name } } : {},
+    { audit_log_group = aws_cloudwatch_log_group.audit.name },
   length(var.web_sites) > 0 ? { web = var.web_sites } : {}))
   tags = var.tags
 }
@@ -247,12 +248,14 @@ resource "aws_ssm_document" "shell" {
     description   = "Admin panel web shell: bash login shell"
     sessionType   = "Standard_Stream"
     inputs = {
-      s3BucketName                = ""
-      s3KeyPrefix                 = ""
-      s3EncryptionEnabled         = true
-      cloudWatchLogGroupName      = ""
-      cloudWatchEncryptionEnabled = true
-      cloudWatchStreamingEnabled  = false
+      s3BucketName        = ""
+      s3KeyPrefix         = ""
+      s3EncryptionEnabled = true
+      # Full session transcript, streamed while the session runs (survives the host it ran on).
+      # Encryption flag false: true would demand a KMS-encrypted log group.
+      cloudWatchLogGroupName      = aws_cloudwatch_log_group.sessions[0].name
+      cloudWatchEncryptionEnabled = false
+      cloudWatchStreamingEnabled  = true
       kmsKeyId                    = ""
       runAsEnabled                = false
       runAsDefaultUser            = ""
@@ -304,6 +307,39 @@ resource "aws_iam_role_policy" "shell" {
   })
 }
 
+# ---- Logs that outlive the hosts ------------------------------------------------------------
+# The panel hosts are rebuilt on every panel change; journald went with them, and so did the audit
+# trail. The app now also ships every audit record to CloudWatch Logs (auditlog.py), and the shell
+# document streams each session's full transcript (on whichever tagged host it ran).
+# Names under /panel/<prefix>/: web_targets and tools_host derive the sessions group by the same rule.
+resource "aws_cloudwatch_log_group" "audit" {
+  name              = "/panel/${var.name_prefix}/audit"
+  retention_in_days = var.log_retention_days
+  tags              = var.tags
+}
+
+resource "aws_cloudwatch_log_group" "sessions" {
+  count             = var.web_shell ? 1 : 0
+  name              = "/panel/${var.name_prefix}/shell-sessions"
+  retention_in_days = var.log_retention_days
+  tags              = var.tags
+}
+
+resource "aws_iam_role_policy" "logs" {
+  name = "panel-audit-and-session-logs"
+  role = aws_iam_role.host.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    # Statements 2-3 only with the shell: the panel hosts are shell targets too, and their SSM agent
+    # writes the session transcripts (DescribeLogGroups has no resource scoping).
+    Statement = slice([
+      { Effect = "Allow", Action = ["logs:CreateLogStream", "logs:PutLogEvents", "logs:DescribeLogStreams"], Resource = ["${aws_cloudwatch_log_group.audit.arn}:*"] },
+      { Effect = "Allow", Action = ["logs:CreateLogStream", "logs:PutLogEvents", "logs:DescribeLogStreams"], Resource = ["arn:aws:logs:*:*:log-group:/panel/${var.name_prefix}/shell-sessions:*"] },
+      { Effect = "Allow", Action = ["logs:DescribeLogGroups"], Resource = ["*"] },
+    ], 0, var.web_shell ? 3 : 1)
+  })
+}
+
 resource "aws_iam_role_policy" "topology_param" {
   name = "read-panel-topology"
   role = aws_iam_role.host.id
@@ -332,7 +368,9 @@ locals {
     for f in fileset("${path.module}/app", "**") : f => file("${path.module}/app/${f}")
     if !startswith(basename(f), "test_") && length(regexall("\\.(py|js|css)$", f)) > 0
   }
-  fvp_files      = [for f in keys(local.app_files) : f if startswith(f, "fvp_") || f == "threatvault.py"]
+  # Second secret: the FVP modules plus two self-contained helpers (shell, CloudWatch audit sink),
+  # moved there to keep the core below the 64 KB limit. The host unpacks all three into one dir.
+  fvp_files      = [for f in keys(local.app_files) : f if startswith(f, "fvp_") || contains(["threatvault.py", "shell_core.py", "auditlog.py"], f)]
   app_bundle     = base64gzip(jsonencode({ for f, c in local.app_files : f => c if !startswith(f, "static/") && !contains(local.fvp_files, f) }))
   app_fvp_bundle = base64gzip(jsonencode({ for f, c in local.app_files : f => c if contains(local.fvp_files, f) }))
   # The optional logo (var.logo_svg, supplied from outside the repo) rides with the static files.

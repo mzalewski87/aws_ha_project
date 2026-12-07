@@ -126,3 +126,9 @@ variable "ga_arn" {
   type        = string
   default     = ""
 }
+
+variable "log_retention_days" {
+  description = "Retention of the panel's audit log and the shell session transcripts in CloudWatch Logs."
+  type        = number
+  default     = 365
+}

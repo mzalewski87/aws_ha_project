@@ -24,3 +24,11 @@ output "threatvault_secret" {
   description = "Secrets Manager secret (name) for the Threat Vault API key of the FVP cloud reports; null without the FVP demo."
   value       = one(aws_secretsmanager_secret.threatvault[*].name)
 }
+
+output "log_groups" {
+  description = "CloudWatch log groups: audit (every panel audit record) and sessions (shell transcripts, null without the shell)."
+  value = {
+    audit    = aws_cloudwatch_log_group.audit.name
+    sessions = var.web_shell ? aws_cloudwatch_log_group.sessions[0].name : null
+  }
+}

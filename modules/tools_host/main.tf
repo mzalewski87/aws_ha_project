@@ -64,6 +64,26 @@ resource "aws_iam_role_policy_attachment" "ssm" {
   policy_arn = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
 }
 
+# Panel shell sessions stream their transcript to CloudWatch Logs; the SSM agent on THIS host
+# writes it. Group /panel/<prefix>/shell-sessions is created by modules/panel (same naming rule).
+resource "aws_iam_role_policy" "session_logs" {
+  count = var.web_shell ? 1 : 0
+  name  = "panel-shell-session-logs"
+  role  = aws_iam_role.tools.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["logs:CreateLogStream", "logs:PutLogEvents", "logs:DescribeLogStreams"]
+      Resource = ["arn:aws:logs:*:*:log-group:/panel/${var.name_prefix}/shell-sessions:*"]
+      }, {
+      Effect   = "Allow"
+      Action   = ["logs:DescribeLogGroups"]
+      Resource = "*"
+    }]
+  })
+}
+
 resource "aws_iam_instance_profile" "tools" {
   name = "${var.name_prefix}-tools"
   role = aws_iam_role.tools.name

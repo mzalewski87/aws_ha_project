@@ -34,6 +34,7 @@ from ldap3 import NTLM, Connection, Server
 from ldap3.core.exceptions import LDAPException
 from ldap3.utils.conv import escape_filter_chars
 
+import auditlog
 import brand
 import failover_core as fo
 import fvp_core as fv
@@ -112,6 +113,7 @@ def load_topology():
             CFG["fvp"] = data.get("fvp") or {}
             CFG["shell"] = data.get("shell") or {}
             CFG["web"] = data.get("web") or {}
+            CFG["audit_log_group"] = data.get("audit_log_group", "")
         except Exception as exc:
             print(json.dumps({"event": "topology_param_error", "error": f"{type(exc).__name__}: {exc}"[:300]}), flush=True)
 
@@ -146,11 +148,35 @@ def client_ip():
     return xff[-1] if xff else (request.remote_addr or "?")
 
 
+_audit_sink = {"sink": None}
+_audit_lock = threading.Lock()
+
+
+def audit_sink():
+    """The CloudWatch sink once the topology names the audit log group (None until then)."""
+    load_topology()
+    group = CFG.get("audit_log_group", "")
+    if group and _audit_sink["sink"] is None:
+        with _audit_lock:
+            if _audit_sink["sink"] is None:
+                import boto3
+                _audit_sink["sink"] = auditlog.CloudWatchSink(boto3.client("logs", region_name=CFG["region"] or None), group)
+    return _audit_sink["sink"]
+
+
 def audit(event, **fields):
+    """One JSON line to stdout (journald) and to CloudWatch Logs (survives the host)."""
     rec = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "event": event,
            "user": session.get("user"), "ip": client_ip()}
     rec.update(fields)
-    print(json.dumps(rec), file=sys.stdout, flush=True)
+    line = json.dumps(rec)
+    print(line, file=sys.stdout, flush=True)
+    try:
+        sink = audit_sink()
+        if sink:
+            sink.emit(line)
+    except Exception as exc:  # noqa: BLE001 - auditing must never break the request
+        print(json.dumps({"event": "auditlog_error", "error": f"{type(exc).__name__}: {exc}"[:200]}), file=sys.stderr, flush=True)
 
 
 @app.after_request

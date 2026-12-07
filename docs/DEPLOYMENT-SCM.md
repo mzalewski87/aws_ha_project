@@ -997,6 +997,14 @@ threat log for that destination.
   `aws ssm start-session --target <root output tools_host.instance_id>`. Scans leave through the
   NAT gateway, so against `https://web1-4.<zone>` they arrive at the firewalls like any internet
   client. Scan only the lab's own targets.
+- **Logs that outlive the hosts.** Every audit record also goes to CloudWatch Logs
+  `/panel/<prefix>/audit` (the app ships it from a background thread; one stream per host and
+  start), and with the shell every session's full transcript streams to
+  `/panel/<prefix>/shell-sessions` (the shell document's `cloudWatchLogGroupName`, written by the
+  SSM agent on the target: panel hosts, web targets, tools host). Retention 365 days
+  (`log_retention_days` in modules/panel). Root output `panel_log_groups`; e.g.
+  `aws logs tail /panel/<prefix>/shell-sessions --since 1d`. Before this, the audit trail lived
+  only in journald on the host and vanished with every rebuild.
 - **Nothing before the sign-in names the panel.** The sign-in page has the title "Sign in", no
   product name, vendor, footer or description, and a neutral inline style; static files (scripts,
   styles) are served only to a signed-in session; error pages are bare status lines; the session

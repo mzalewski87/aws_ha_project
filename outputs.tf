@@ -168,3 +168,8 @@ output "tools_host" {
   description = "Persistent Kali tools host in the Region A mgmt VPC (null when off). Shell: aws ssm start-session --target <instance_id>, or the panel Shell tab."
   value       = module.region_a.tools_host
 }
+
+output "panel_log_groups" {
+  description = "CloudWatch log groups of the admin panel: audit (every audit record, survives host rebuilds) and sessions (full shell transcripts). aws logs tail <group> --follow"
+  value       = module.region_a.panel_log_groups
+}
