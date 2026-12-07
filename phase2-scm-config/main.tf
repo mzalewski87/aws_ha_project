@@ -271,12 +271,15 @@ resource "scm_nat_rule" "gp_internal_snat" {
 }
 
 resource "scm_nat_rule" "inbound_app_dnat" {
-  name        = "inbound-app-dnat"
-  folder      = local.folder
-  position    = "pre"
-  from        = ["untrust"]
-  to          = ["untrust"]
-  source      = ["any"]
+  name     = "inbound-app-dnat"
+  folder   = local.folder
+  position = "pre"
+  from     = ["untrust"]
+  to       = ["untrust"]
+  # Only the app NLB's nodes (it does not preserve the client address): a direct hit on the
+  # firewall EIP port 80 (or http://gp.<zone> through Global Accelerator) would otherwise reach
+  # Apache around CloudFront and WAF.
+  source      = var.app_source_cidrs
   destination = ["${var.app_dnat_public_ip}/32"]
   service     = "service-http"
   nat_type    = "ipv4"
@@ -502,7 +505,7 @@ resource "scm_security_rule" "inbound_app" {
   position        = "pre"
   from            = ["untrust"]
   to              = ["trust"]
-  source          = ["any"]
+  source          = var.app_source_cidrs # the app NLB nodes, see inbound-app-dnat
   destination     = ["${var.app_dnat_public_ip}/32"]
   application     = ["web-browsing", "ssl"]
   service         = ["application-default"]

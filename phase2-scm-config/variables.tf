@@ -83,6 +83,12 @@ variable "app_dnat_public_ip" {
   default     = "10.10.10.100"
 }
 
+variable "app_source_cidrs" {
+  description = "Sources allowed to the app DNAT: the subnets of the app NLB's nodes (Region A untrust subnets; the NLB does not preserve the client address). [\"any\"] restores the old behaviour, where the firewall EIP port 80 reached Apache around CloudFront and WAF."
+  type        = list(string)
+  default     = ["10.10.10.0/23"]
+}
+
 variable "app_private_ip" {
   description = "Apache backend IP that inbound-app-dnat translates to."
   type        = string
