@@ -46,8 +46,8 @@ locals {
   create_panel  = var.create_panel && var.create_panorama && var.create_dc
   panel_subnets = local.create_panel ? { panel = { kind = "private", cidrs = [cidrsubnet(local.mg, 8, 30), cidrsubnet(local.mg, 8, 31)] } } : {}
 
-  # Persistent Kali tools host (private, NAT egress) in the mgmt VPC: /24s .40/.41.
-  tools_subnets = var.create_tools_host ? { tools = { kind = "private", cidrs = [cidrsubnet(local.mg, 8, 40), cidrsubnet(local.mg, 8, 41)] } } : {}
+  # Persistent Kali tools host (private, NAT egress) in the mgmt VPC: /24s .50/.51 (.40/.41 = tgw).
+  tools_subnets = var.create_tools_host ? { tools = { kind = "private", cidrs = [cidrsubnet(local.mg, 8, 50), cidrsubnet(local.mg, 8, 51)] } } : {}
 
   # /24 subnets derived from each /16 (index = 3rd octet).
   security_subnets = {

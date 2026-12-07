@@ -985,7 +985,7 @@ threat log for that destination.
   every change to the panel code or its user_data: anything installed on them is gone after the
   next apply. Tools belong on the tools host below.
 - **Tools host (optional, `enable_tools_host = true`).** A persistent Kali Linux host in the
-  Region A mgmt VPC (private subnet `.40.0/24`, NAT egress, no inbound rule), from the official
+  Region A mgmt VPC (private subnet `.50.0/24`, NAT egress, no inbound rule), from the official
   Marketplace listing "Kali Linux by Kali" (free; subscribe once per account,
   `scripts/accept-marketplace-terms.sh` checks it). First boot installs the SSM agent, then nmap,
   masscan, netcat, tcpdump, dig, whois, wpscan, nikto, whatweb, droopescan, testssl.sh, sqlmap,
