@@ -35,11 +35,12 @@ terraform {
 locals {
   hosts = {
     # short: tag-safe (AWS tag values allow letters, digits, spaces and + - = . _ : / @ only).
-    edge      = { site = "edge", offset = 10, port = 443, what = "nginx edge (TLS, routing by Host)", short = "nginx edge" }
-    wordpress = { site = "web1", offset = 11, port = 80, what = "WordPress (nginx + PHP-FPM)", short = "WordPress" }
-    drupal    = { site = "web2", offset = 12, port = 80, what = "Drupal (Apache + PHP)", short = "Drupal" }
-    tomcat    = { site = "web3", offset = 13, port = 8080, what = "Tomcat 10.1 + Jenkins", short = "Tomcat + Jenkins" }
-    nextjs    = { site = "web4", offset = 14, port = 3000, what = "Next.js", short = "Next.js" }
+    # login: where to sign in (shown in the panel); passwords are in /root/web-credentials.
+    edge      = { site = "edge", offset = 10, port = 443, what = "nginx edge (TLS, routing by Host)", short = "nginx edge", login = "" }
+    wordpress = { site = "web1", offset = 11, port = 80, what = "WordPress (nginx + PHP-FPM)", short = "WordPress", login = "/wp-admin/ as labadmin" }
+    drupal    = { site = "web2", offset = 12, port = 80, what = "Drupal (Apache + PHP)", short = "Drupal", login = "/user/login as labadmin" }
+    tomcat    = { site = "web3", offset = 13, port = 8080, what = "Tomcat 10.1 + Jenkins", short = "Tomcat + Jenkins", login = "/jenkins/ as labadmin" }
+    nextjs    = { site = "web4", offset = 14, port = 3000, what = "Next.js", short = "Next.js", login = "no sign-in (public app)" }
   }
   ip = { for k, h in local.hosts : k => cidrhost(var.subnet_cidr, h.offset) }
 

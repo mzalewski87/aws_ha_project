@@ -150,14 +150,27 @@ class Routes(unittest.TestCase):
         return c.get(path, base_url="https://panel.local")
 
     def test_page_needs_the_group_and_the_feature(self):
-        self.assertEqual(self.get(self.client(shell=False), "/shell").status_code, 403)
+        r = self.get(self.client(shell=False), "/shell")
+        self.assertEqual(r.status_code, 403)
+        self.assertIn(b"sign in again", r.data)               # says why, not a bare 403
+        self.assertNotIn(b"web1", r.data)                     # and lists no host
         r = self.get(self.client(shell=True), "/shell")
         self.assertEqual(r.status_code, 200)
         self.assertIn(b"web1", r.data)
         self.assertIn(b'href="/shell"', r.data)            # the tab is shown
-        self.assertNotIn(b'href="/shell"', self.get(self.client(shell=False), "/").data)
+        self.assertIn(b'href="/shell"', self.get(self.client(shell=False), "/").data)   # tab for every signed-in user
+        self.assertNotIn(b'href="/shell"', self.A.app.test_client().get("/login", base_url="https://panel.local").data)
         self.A.CFG["shell"] = {}
         self.assertEqual(self.get(self.client(shell=True), "/shell").status_code, 404)
+
+    def test_web_targets_card(self):
+        self.A.CFG["web"] = {"web1": {"url": "https://web1.example.test/", "what": "WordPress", "login": "/wp-admin/"}}
+        try:
+            r = self.get(self.client(shell=True), "/shell")
+            self.assertIn(b"https://web1.example.test/", r.data)
+            self.assertIn(b"/wp-admin/", r.data)
+        finally:
+            self.A.CFG["web"] = {}
 
     def test_stale_sign_in_is_flagged(self):
         r = self.get(self.client(shell=True, login_at=time.time() - 7200), "/shell")

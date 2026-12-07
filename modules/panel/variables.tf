@@ -101,6 +101,12 @@ variable "web_shell" {
   type        = bool
   default     = false
 }
+variable "web_sites" {
+  description = "Web targets shown on the Shell page: site -> {url, what, login}. Empty = no card."
+  type        = map(object({ url = string, what = string, login = string }))
+  default     = {}
+}
+
 variable "shell_group" {
   description = "AD group (in CN=Users) whose members may open the web shell (in addition to being able to sign in)."
   type        = string

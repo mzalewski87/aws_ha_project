@@ -69,6 +69,7 @@ CFG = {
     # parameter, so switching it on or off never replaces the hosts. Empty = page hidden.
     "fvp": {},
     "shell": {},
+    "web": {},       # web targets: {"web1": {"url", "what", "login"}} (topology "web")
 }
 
 # Pairs: {"a": {"label", "region", "eip_allocation_id", "public_ip", "units": {name: {ip, id,
@@ -109,6 +110,7 @@ def load_topology():
             CFG["fw_ips"] = list(data.get("fw_ips") or CFG["fw_ips"])
             CFG["fvp"] = data.get("fvp") or {}
             CFG["shell"] = data.get("shell") or {}
+            CFG["web"] = data.get("web") or {}
         except Exception as exc:
             print(json.dumps({"event": "topology_param_error", "error": f"{type(exc).__name__}: {exc}"[:300]}), flush=True)
 
@@ -1526,7 +1528,9 @@ def shell_enabled():
 
 
 def shell_visible():
-    return shell_enabled() and bool(session.get("shell"))
+    # Shown to every signed-in user once the feature is on: the page itself says what is missing
+    # (group membership is read at sign-in, so a session older than the membership lacks it).
+    return shell_enabled() and logged_in()
 
 
 def shell_fresh():
@@ -1557,7 +1561,13 @@ def shell():
         abort(404)
     if not session.get("shell"):
         audit("shell_denied", reason="not in shell group")
-        abort(403)
+        return page("""<div class=card><h2>Shell</h2>
+<p class=err><b>Your sign-in does not carry the web shell permission.</b></p>
+<p>The terminal is for members of the AD group <code>{{ group }}</code>. Membership is read when you sign in,
+so if you were added after your last sign-in, <a href="{{ url_for('logout') }}">sign out</a> and sign in again.
+To add an account: <code>PANEL_SHELL_USERS=&lt;account&gt; bash scripts/panel-setup.sh ad</code>.</p></div>""",
+                    group=CFG["shell_group"]), 403
+    web = [dict(site=k, **v) for k, v in sorted((CFG["web"] or {}).items()) if isinstance(v, dict)]
     meta = {"fresh": shell_fresh(), "assets": os.path.isfile(os.path.join(VENDOR, "xterm.js")) and SOCK is not None,
             "targets": shell_targets(), "fresh_minutes": SHELL_FRESH_LOGIN // 60,
             "idle_minutes": sh.IDLE_LIMIT // 60, "max_hours": sh.MAX_SESSION // 3600}
@@ -1574,6 +1584,12 @@ to the audit log. A session ends after {{ meta.idle_minutes }} minutes without i
 <button type=button class="ghost target" data-id="{{ t.id }}" {{ 'disabled' if not (meta.fresh and meta.assets) }}>
 <b>{{ t.name }}</b><span class=muted>{{ t.role or 'host' }} · {{ t.ip }} · {{ t.az }}</span></button>
 {% else %}<p class=muted>No host carries the PanelShell tag of this deployment.</p>{% endfor %}</div></div>
+{% if web %}<div class=card><h2>Web targets</h2>
+<p class=muted>Published through the firewalls (HTTPS decrypted there, real client addresses in every log).
+Generated passwords: open the host above and run <code>sudo cat /root/web-credentials</code>.</p>
+<table><tr><th>Site</th><th>Stack</th><th>Sign-in</th></tr>{% for w in web %}
+<tr><td><a href="{{ w.url }}" target=_blank rel=noopener>{{ w.url }}</a></td><td>{{ w.what }}</td><td>{{ w.login }}</td></tr>
+{% endfor %}</table></div>{% endif %}
 <div class="card shell-card" id=shell-card hidden><div class=row><h2 id=shell-title>Terminal</h2>
 <span><span id=shell-state class=pill>connecting</span> <button type=button class=ghost id=shell-close>Disconnect</button></span></div>
 <div id=term></div></div>
@@ -1581,7 +1597,7 @@ to the audit log. A session ends after {{ meta.idle_minutes }} minutes without i
 <script src="{{ url_for('static', filename='vendor/xterm.js') }}"></script>
 <script src="{{ url_for('static', filename='vendor/addon-fit.js') }}"></script>
 <script type=application/json id=shell-data>{{ meta|tojson }}</script>
-<script src="{{ url_for('static', filename='shell.js') }}"></script>""", meta=meta)
+<script src="{{ url_for('static', filename='shell.js') }}"></script>""", meta=meta, web=web)
 
 
 def shell_ws(ws):

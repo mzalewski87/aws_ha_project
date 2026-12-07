@@ -2,8 +2,9 @@
 # web-role (tomcat, web3): Apache Tomcat 10.1 (Ubuntu package, with the docs/examples/manager
 # webapps people usually leave on) and Jenkins LTS deployed in it as /jenkins. The Jenkins WAR
 # is the current LTS, verified against its published SHA-256, and refreshed weekly.
-# Jenkins starts with its setup wizard: the unlock key is in
-# /var/lib/jenkins/secrets/initialAdminPassword (readable from the panel's Shell tab).
+# Jenkins is ready to use: no setup wizard, an admin `labadmin` with a generated password
+# (/root/web-credentials), created on the first start by an init.groovy.d script. Plugins are
+# installed from the Jenkins UI (Manage Jenkins > Plugins) as needed.
 # Usage: web-role install | update
 set -euo pipefail
 . /etc/web-target/env
@@ -47,7 +48,44 @@ Environment=JENKINS_HOME=/var/lib/jenkins
 UNIT
   # JAVA_OPTS lives in /etc/default/tomcat10 (an EnvironmentFile wins over Environment=).
   sed -i '/^JAVA_OPTS=/d' /etc/default/tomcat10
-  echo 'JAVA_OPTS="-Djava.awt.headless=true -Xmx1536m"' >> /etc/default/tomcat10
+  echo 'JAVA_OPTS="-Djava.awt.headless=true -Xmx1536m -Djenkins.install.runSetupWizard=false"' >> /etc/default/tomcat10
+
+  # First-start admin: the groovy script reads the password and URL from .lab-admin, then deletes
+  # the file, so the password exists only in Jenkins' own (hashed) user store and in
+  # /root/web-credentials.
+  install -d -o tomcat -g tomcat -m 750 /var/lib/jenkins/init.groovy.d
+  cat > /var/lib/jenkins/init.groovy.d/10-lab-admin.groovy <<'GROOVY'
+import jenkins.model.Jenkins
+import jenkins.model.JenkinsLocationConfiguration
+import hudson.security.HudsonPrivateSecurityRealm
+import hudson.security.FullControlOnceLoggedInAuthorizationStrategy
+
+def f = new File(Jenkins.get().getRootDir(), '.lab-admin')
+if (f.exists()) {
+  def lines = f.readLines()
+  def j = Jenkins.get()
+  def realm = new HudsonPrivateSecurityRealm(false)
+  realm.createAccount('labadmin', lines[0].trim())
+  j.setSecurityRealm(realm)
+  def auth = new FullControlOnceLoggedInAuthorizationStrategy()
+  auth.setAllowAnonymousRead(false)
+  j.setAuthorizationStrategy(auth)
+  j.save()
+  if (lines.size() > 1) {
+    def loc = JenkinsLocationConfiguration.get()
+    loc.setUrl(lines[1].trim())
+    loc.save()
+  }
+  f.delete()
+}
+GROOVY
+  chown tomcat:tomcat /var/lib/jenkins/init.groovy.d/10-lab-admin.groovy
+  if [ ! -f /var/lib/jenkins/config.xml ] && ! grep -q '^Jenkins ' /root/web-credentials 2>/dev/null; then
+    local apw; apw="$(openssl rand -base64 18 | tr -d '/+=')"
+    (umask 077; printf '%s\nhttps://web3.%s/jenkins/\n' "$apw" "$ZONE" > /var/lib/jenkins/.lab-admin)
+    chown tomcat:tomcat /var/lib/jenkins/.lab-admin
+    (umask 077; printf 'Jenkins https://web3.%s/jenkins/  user labadmin  password %s\n' "$ZONE" "$apw" >> /root/web-credentials)
+  fi
 
   # Behind the edge: take the client address and scheme from X-Forwarded-* (only from the edge).
   python3 - "$EDGE_IP" <<'PY'
@@ -71,7 +109,7 @@ PY
   systemctl enable tomcat10
   systemctl restart tomcat10
   touch /var/lib/web-target/installed
-  say "tomcat + jenkins installed (Jenkins unlock key: /var/lib/jenkins/secrets/initialAdminPassword)"
+  say "tomcat + jenkins installed (Jenkins: labadmin, password in /root/web-credentials)"
 }
 
 update_tomcat() {

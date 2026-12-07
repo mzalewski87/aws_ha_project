@@ -371,6 +371,9 @@ module "panel" {
   fvp_demo_target = var.panel_fvp_demo ? cidrhost(local.spoke1_subnets["workload"].cidrs[0], 10) : ""
   logo_svg        = var.panel_logo_svg
   web_shell       = var.panel_web_shell
+  web_sites = var.create_web_targets ? {
+    for s, v in module.web_targets[0].sites : s => { url = v.url, what = v.what, login = v.login }
+  } : {}
 
   tags = var.tags
 

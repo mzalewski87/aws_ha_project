@@ -967,7 +967,8 @@ threat log for that destination.
   with `enable_web_targets`, web1-web4. Behind it is an AWS Session Manager session (`aws ssm
   start-session` in a pseudo-terminal on the panel host), so nothing listens on SSH and either
   panel host can open a shell on any tagged host. The session runs as `ssm-user`, which may use
-  `sudo`. Who: members of the AD group `panel-shell` (`PANEL_SHELL_USERS=... bash
+  `sudo`. The tab is shown to every signed-in user; the page says when the sign-in lacks the
+  permission (membership is read at sign-in: sign out and in after being added). Who: members of the AD group `panel-shell` (`PANEL_SHELL_USERS=... bash
   scripts/panel-setup.sh ad`; the group alone does not grant sign-in), with a sign-in in the last
   30 minutes; at most 2 shells per user and 4 per panel host; a session ends after 15 minutes
   without input or after 2 hours. The audit log gets `shell_start`, every typed line
@@ -1180,7 +1181,7 @@ Virtual Patching where it is on, meet real scanning and exploit traffic:
 |---|---|---|
 | `web1.<zone>` (and any other name or the bare IP) | WordPress, nginx + PHP-FPM + MariaDB, Contact Form 7 + Elementor | `10.15.0.11` |
 | `web2.<zone>` | Drupal (composer + Drush), Apache + mod_php + MariaDB | `10.15.0.12` |
-| `web3.<zone>` | Tomcat 10.1 (docs/examples/manager webapps), Jenkins LTS at `/jenkins` | `10.15.0.13` |
+| `web3.<zone>` | Tomcat 10.1 (docs/examples/manager webapps), Jenkins LTS at `/jenkins` (ready, no wizard) | `10.15.0.13` |
 | `web4.<zone>` | Next.js (App Router, server action, route handler), Node.js LTS | `10.15.0.14` |
 | (edge) | nginx: TLS with the zone wildcard, routing by `Host` | `10.15.0.10` |
 
@@ -1234,8 +1235,9 @@ terraform -chdir=phase2-scm-config apply -parallelism=4 && bash scripts/scm-push
 The hosts install themselves from a unit that retries every 60 s until egress works (step 3);
 WordPress and Next.js need about 5 minutes after that, Drupal (composer) about 10. Progress: Shell
 tab or Session Manager, `sudo tail -f /var/log/web-install.log`. Generated credentials:
-`sudo cat /root/web-credentials` (WordPress, Drupal); the Jenkins setup wizard asks for
-`sudo cat /var/lib/jenkins/secrets/initialAdminPassword`.
+`sudo cat /root/web-credentials` on the host (WordPress, Drupal, Jenkins: user `labadmin` each;
+Jenkins starts without its setup wizard). The panel's Shell page lists the sites, where to sign
+in, and opens a terminal on each host.
 
 ### Verification
 

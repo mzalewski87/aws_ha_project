@@ -217,7 +217,8 @@ resource "aws_ssm_parameter" "topology" {
     ga_arn = var.ga_arn
     fw_ips = var.fw_mgmt_ips
     }, var.fvp_demo_target == "" ? {} : { fvp = { enabled = true, target = var.fvp_demo_target, port = 80, tv_secret = aws_secretsmanager_secret.threatvault[0].name } },
-  var.web_shell ? { shell = { tag = var.name_prefix } } : {}))
+    var.web_shell ? { shell = { tag = var.name_prefix } } : {},
+  length(var.web_sites) > 0 ? { web = var.web_sites } : {}))
   tags = var.tags
 }
 

@@ -18,8 +18,10 @@ output "edge_ip" {
 }
 
 output "sites" {
-  description = "Site label -> {ip, what}."
-  value       = { for k, h in local.hosts : h.site => { ip = local.ip[k], what = h.what } if k != "edge" }
+  description = "Site label -> {ip, url, what, login}."
+  value = { for k, h in local.hosts : h.site => {
+    ip = local.ip[k], url = "https://${h.site}.${var.zone}/", what = h.what, login = h.login
+  } if k != "edge" }
 }
 
 output "instance_ids" {
