@@ -993,7 +993,9 @@ threat log for that destination.
   `/var/lib/tools-host/installed` exists, ~15-25 minutes; packages that failed are listed there).
   Terraform never replaces it: AMI and user_data changes are ignored, and EC2 termination
   protection is on (`tools_host_termination_protection`; set it to `false` and apply before a
-  teardown). One disk, no snapshots. Shell: the panel's Shell tab (with `panel_web_shell`) or
+  teardown). One disk, no snapshots. The full-upgrade pulls in `systemd-resolved`, which gets no DNS from
+  this image's DHCP client; the install pins it to the Amazon DNS (`169.254.169.253`), otherwise
+  after the reboot nothing resolves and the SSM agent hibernates (`TargetNotConnected`). Shell: the panel's Shell tab (with `panel_web_shell`) or
   `aws ssm start-session --target <root output tools_host.instance_id>`. Scans leave through the
   NAT gateway, so against `https://web1-4.<zone>` they arrive at the firewalls like any internet
   client. Scan only the lab's own targets.

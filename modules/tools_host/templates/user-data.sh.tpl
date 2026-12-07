@@ -11,6 +11,13 @@ echo "== $(date -u +%FT%TZ) start"
 
 hostnamectl set-hostname "${hostname}" || true
 
+# DNS that survives the full-upgrade: it pulls in systemd-resolved, which takes over
+# /etc/resolv.conf (stub 127.0.0.53) but gets no DNS server from this image's DHCP client.
+# After the reboot nothing resolved and the SSM agent went into hibernation (seen live).
+# Pin resolved to the Amazon DNS (link-local, every VPC); harmless while resolved is absent.
+mkdir -p /etc/systemd/resolved.conf.d
+printf '[Resolve]\nDNS=169.254.169.253\n' > /etc/systemd/resolved.conf.d/90-aws-dns.conf
+
 retry() { local n=0; until "$@"; do n=$((n + 1)); [ "$n" -ge 10 ] && return 1; sleep 30; done; }
 
 # --- SSM agent (AWS docs: "Manually installing SSM Agent on Debian Server instances") ----------
