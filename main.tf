@@ -107,10 +107,16 @@ module "region_a" {
   panel_fvp_demo          = var.panel_fvp_demo
   panel_logo_svg          = var.panel_logo_file == "" ? "" : file(pathexpand(var.panel_logo_file))
   panel_web_shell         = var.panel_web_shell
-  panel_alb_ingress_cidrs = var.panel_alb_ingress_cidrs
-  panel_ga_arn            = var.enable_global_accelerator ? module.global_accelerator[0].accelerator_arn : ""
-  app_nlb_cloudfront_only = var.app_nlb_cloudfront_only
-  app_web_acl_id          = local.web_waf_on ? module.website_waf[0].arn : ""
+
+  create_web_targets       = local.web_targets_on
+  web_targets_vpc_cidr     = var.web_targets_vpc_cidr
+  web_targets_zone         = local.web_targets_on ? var.custom_domain_subdomain_zone : ""
+  web_targets_tls_cert_pem = local.web_targets_on ? "${module.custom_domain[0].cert_pem}${module.custom_domain[0].cert_chain_pem}" : ""
+  web_targets_tls_key_pem  = local.web_targets_on ? module.custom_domain[0].cert_key_pem : ""
+  panel_alb_ingress_cidrs  = var.panel_alb_ingress_cidrs
+  panel_ga_arn             = var.enable_global_accelerator ? module.global_accelerator[0].accelerator_arn : ""
+  app_nlb_cloudfront_only  = var.app_nlb_cloudfront_only
+  app_web_acl_id           = local.web_waf_on ? module.website_waf[0].arn : ""
   # Region B's pair in the panel (topology + failover/region tests). Plain values only, so
   # no module-level dependency on region_b is created.
   panel_remote_pairs = var.enable_region_b ? {

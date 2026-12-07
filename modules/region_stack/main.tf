@@ -27,6 +27,7 @@ locals {
   mg  = var.mgmt_vpc_cidr
   s1  = var.spoke1_vpc_cidr
   s2  = var.spoke2_vpc_cidr
+  wt  = var.web_targets_vpc_cidr
 
   # Use the created key pair's name when we made one (so instances depend on it),
   # else the caller-supplied pre-existing name.
@@ -63,6 +64,13 @@ locals {
     workload = { kind = "isolated", cidrs = [cidrsubnet(local.s1, 8, 0), cidrsubnet(local.s1, 8, 1)] }
     tgw      = { kind = "isolated", cidrs = [cidrsubnet(local.s1, 8, 40), cidrsubnet(local.s1, 8, 41)] }
   }
+  web_subnets = {
+    workload = { kind = "isolated", cidrs = [cidrsubnet(local.wt, 8, 0), cidrsubnet(local.wt, 8, 1)] }
+    tgw      = { kind = "isolated", cidrs = [cidrsubnet(local.wt, 8, 40), cidrsubnet(local.wt, 8, 41)] }
+  }
+  # Second floating IP on the untrust subnet: the web targets' public entry (DNAT to the edge).
+  # Put on the ACTIVE unit's untrust ENI by scripts/web-floating-ip.sh (see modules/web_targets).
+  web_floating_ip = cidrhost(local.security_subnets["untrust"].cidrs[0], 101)
   spoke2_subnets = {
     workload = { kind = "isolated", cidrs = [cidrsubnet(local.s2, 8, 0), cidrsubnet(local.s2, 8, 1)] }
     tgw      = { kind = "isolated", cidrs = [cidrsubnet(local.s2, 8, 40), cidrsubnet(local.s2, 8, 41)] }
@@ -160,6 +168,16 @@ module "vpc_spoke1" {
   tags        = merge(var.tags, { Role = "spoke1-app" })
 }
 
+module "vpc_web" {
+  count       = var.create_web_targets ? 1 : 0
+  source      = "../vpc"
+  name_prefix = "${var.name_prefix}-web"
+  vpc_cidr    = local.wt
+  azs         = var.azs
+  subnets     = local.web_subnets
+  tags        = merge(var.tags, { Role = "web-targets" })
+}
+
 module "vpc_spoke2" {
   source      = "../vpc"
   name_prefix = "${var.name_prefix}-spoke2"
@@ -174,12 +192,14 @@ module "transit_gateway" {
   source      = "../transit_gateway"
   name_prefix = var.name_prefix
 
-  attachments = {
+  attachments = merge({
     security = { vpc_id = module.vpc_security.vpc_id, vpc_cidr = local.sec, subnet_ids = module.vpc_security.subnet_ids_by_role["tgw"], associate_with = "security" }
     mgmt     = { vpc_id = module.vpc_mgmt.vpc_id, vpc_cidr = local.mg, subnet_ids = module.vpc_mgmt.subnet_ids_by_role["tgw"], associate_with = "spoke" }
     spoke1   = { vpc_id = module.vpc_spoke1.vpc_id, vpc_cidr = local.s1, subnet_ids = module.vpc_spoke1.subnet_ids_by_role["tgw"], associate_with = "spoke" }
     spoke2   = { vpc_id = module.vpc_spoke2.vpc_id, vpc_cidr = local.s2, subnet_ids = module.vpc_spoke2.subnet_ids_by_role["tgw"], associate_with = "spoke" }
-  }
+    }, var.create_web_targets ? {
+    web = { vpc_id = module.vpc_web[0].vpc_id, vpc_cidr = local.wt, subnet_ids = module.vpc_web[0].subnet_ids_by_role["tgw"], associate_with = "spoke" }
+  } : {})
 
   # Keyed by static "<role>-<az>" ids so the TGW module's for_each keys are known
   # at plan time (route table ids are values, not keys).
@@ -402,6 +422,8 @@ module "routing" {
   spoke_workload_route_table_ids = merge(
     { for k, rt in module.vpc_spoke1.route_table_ids : "spoke1-${k}" => rt if startswith(k, "workload-") },
     { for k, rt in module.vpc_spoke2.route_table_ids : "spoke2-${k}" => rt if startswith(k, "workload-") },
+    # Web spoke: every packet (internet egress, replies to internet clients) goes to the firewalls.
+    var.create_web_targets ? { for k, rt in module.vpc_web[0].route_table_ids : "web-${k}" => rt if startswith(k, "workload-") } : {},
   )
 
   tags = var.tags
@@ -452,6 +474,27 @@ module "spoke1_app" {
   private_ip = cidrhost(local.spoke1_subnets["workload"].cidrs[0], 10)
   key_name   = local.key_name
   managed_by = var.management_mode == "scm" ? "Strata Cloud Manager" : "Panorama"
+
+  tags       = var.tags
+  depends_on = [module.routing]
+}
+
+# --- Web targets (optional, path B) ------------------------------------------
+# nginx edge + web1-web4 behind the firewalls on a second floating IP; see modules/web_targets.
+module "web_targets" {
+  count       = var.create_web_targets ? 1 : 0
+  source      = "../web_targets"
+  name_prefix = var.name_prefix
+  region      = var.region
+
+  vpc_id       = module.vpc_web[0].vpc_id
+  subnet_id    = module.vpc_web[0].subnet_ids_by_role["workload"][0]
+  subnet_cidr  = local.web_subnets["workload"].cidrs[0]
+  zone         = var.web_targets_zone
+  tls_cert_pem = var.web_targets_tls_cert_pem
+  tls_key_pem  = var.web_targets_tls_key_pem
+  web_shell    = var.panel_web_shell
+  key_name     = local.key_name
 
   tags       = var.tags
   depends_on = [module.routing]

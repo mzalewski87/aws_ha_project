@@ -441,6 +441,18 @@ variable "panel_fvp_demo" {
   default     = false
 }
 
+variable "enable_web_targets" {
+  description = "Public web targets for threat prevention / Frontier Virtual Patching demos: own spoke VPC (web_targets_vpc_cidr) with an nginx edge and web1 WordPress, web2 Drupal, web3 Tomcat + Jenkins, web4 Next.js, published as web1-web4.<zone> on a second EIP + floating IP through the firewalls, HTTPS decrypted there (SSL Inbound Inspection). Path B, Region A; needs enable_custom_domain with the Let's Encrypt certificate. Runbook: docs/DEPLOYMENT-SCM.md (web targets)."
+  type        = bool
+  default     = false
+}
+
+variable "web_targets_vpc_cidr" {
+  description = "Web spoke VPC CIDR (Region A). Must not overlap the other VPCs; 10.14.0.0/16 is the optional EKS spoke."
+  type        = string
+  default     = "10.15.0.0/16"
+}
+
 variable "panel_web_shell" {
   description = "Web shell tab in the panel: an interactive terminal with sudo on the hosts tagged for it (both panel hosts, plus web1-web4 with enable_web_targets), through AWS Session Manager. Only members of the AD group panel-shell (scripts/panel-setup.sh ad, PANEL_SHELL_USERS), with a sign-in in the last 30 minutes; every session and typed line goes to the audit log. Off by default: the panel ALB is internet-facing. Path B, needs enable_panel."
   type        = bool

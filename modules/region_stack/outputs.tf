@@ -187,3 +187,18 @@ output "panel_alb_arn" {
   value       = local.create_panel ? module.panel[0].alb_arn : null
   description = "Admin panel ALB ARN (WAF association)."
 }
+
+output "web_targets" {
+  description = "Web targets (null when off): public EIP, floating IP, edge address, sites, instance ids, and the untrust ENIs the floating IP may sit on."
+  value = var.create_web_targets ? {
+    public_ip          = module.web_targets[0].public_ip
+    eip_allocation_id  = module.web_targets[0].eip_allocation_id
+    floating_ip        = local.web_floating_ip
+    anchor_floating_ip = module.firewall.floating_ip
+    edge_ip            = module.web_targets[0].edge_ip
+    vpc_cidr           = local.wt
+    sites              = module.web_targets[0].sites
+    instance_ids       = module.web_targets[0].instance_ids
+    fw_untrust_eni_ids = module.firewall.untrust_eni_ids
+  } : null
+}

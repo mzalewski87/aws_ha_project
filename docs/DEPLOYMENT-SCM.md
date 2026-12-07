@@ -1165,6 +1165,95 @@ The local URL log stays empty (the generated URL profile only allows); look in S
   and to every header; `https://httpbin.org/headers` then shows what really reaches a server.
   Keep it empty outside a test.
 
+## Optional run E — Web targets web1-web4 (internet-facing, inspected)
+
+Optional, off by default (root `enable_web_targets`, phase2 `web_targets_enabled`). Four popular
+stacks published to the internet through the firewall pair, so threat prevention, and Frontier
+Virtual Patching where it is on, meet real scanning and exploit traffic:
+
+| Site | Stack | Host |
+|---|---|---|
+| `web1.<zone>` (and any other name or the bare IP) | WordPress, nginx + PHP-FPM + MariaDB, Contact Form 7 + Elementor | `10.15.0.11` |
+| `web2.<zone>` | Drupal (composer + Drush), Apache + mod_php + MariaDB | `10.15.0.12` |
+| `web3.<zone>` | Tomcat 10.1 (docs/examples/manager webapps), Jenkins LTS at `/jenkins` | `10.15.0.13` |
+| `web4.<zone>` | Next.js (App Router, server action, route handler), Node.js LTS | `10.15.0.14` |
+| (edge) | nginx: TLS with the zone wildcard, routing by `Host` | `10.15.0.10` |
+
+Nothing is deliberately vulnerable. OS updates come from unattended-upgrades every day (reboot at
+04:30 when a kernel needs it); `web-update.timer` updates the applications every Sunday (WordPress
+core, plugins and themes, Drupal core, the Jenkins WAR, next/react). What the firewall catches is
+therefore attack traffic against current software. Expect mostly ordinary Threat Prevention
+signatures (scanners, known CVEs); an FVP detection needs an exploit attempt for a
+vulnerability that has no signature yet, which is rare.
+
+Traffic path: client -> web EIP -> untrust **.101** (second floating IP, on loopback.2) -> NAT
+`inbound-web-dnat` to the edge, **no source NAT** -> edge -> backend. The web spoke has its own
+VPC (`web_targets_vpc_cidr`, 10.15.0.0/16) and its only route is the TGW, so replies and egress
+pass the firewalls too. Rule `inbound-web` admits 80/443 with any App-ID and
+`lab-threat-prevention`. Rule `web-egress` lets the spoke out on 80/443 only (packages, plugin
+updates, SSM, Secrets Manager); `spokes-outbound` excludes the spoke (`negate_source`), and no rule
+lets it reach the other spokes. HTTPS is decrypted with SSL Inbound Inspection (rule
+`decrypt-web-inbound`, profile `lab-web-inbound`: TLS 1.2 minimum, max = `max` for TLS 1.3),
+using the same Let's Encrypt wildcard the edge serves. The firewall, the edge
+(`/var/log/nginx/web-targets.log`) and the applications all log the real client address.
+
+### Steps
+
+```bash
+# 0) Prerequisites: enable_custom_domain + custom_domain_cert_mode = "letsencrypt", path B.
+#    One more EIP in Region A: check the quota (Service Quotas, EC2 "EC2-VPC Elastic IPs",
+#    L-0263D0A3) before the apply.
+# 1) Root terraform.tfvars: enable_web_targets = true (with panel_web_shell = true the five hosts
+#    also show up in the panel's Shell tab). Then apply.
+terraform apply
+# 2) Second floating IP on the ACTIVE unit + the web EIP on it (Terraform cannot know which unit
+#    is active; the ENI address lists are ignore_changes on purpose).
+AWS_REGION=<region A> bash scripts/web-floating-ip.sh apply      # status: check only
+# 3) phase2-scm-config/terraform.tfvars: web_targets_enabled = true (defaults match the root
+#    defaults; root output web_targets has the values). Apply, push.
+terraform -chdir=phase2-scm-config apply -parallelism=4 && bash scripts/scm-push.sh AWS-HA-Transit
+# 4) HTTPS inspection: import the wildcard into the folder, then enable the rule. Apply, push.
+bash scripts/scm-web-cert.sh import
+#    web_decryption_enabled = true
+terraform -chdir=phase2-scm-config apply -parallelism=4 && bash scripts/scm-push.sh AWS-HA-Transit
+```
+
+The hosts install themselves from a unit that retries every 60 s until egress works (step 3);
+WordPress and Next.js need about 5 minutes after that, Drupal (composer) about 10. Progress: Shell
+tab or Session Manager, `sudo tail -f /var/log/web-install.log`. Generated credentials:
+`sudo cat /root/web-credentials` (WordPress, Drupal); the Jenkins setup wizard asks for
+`sudo cat /var/lib/jenkins/secrets/initialAdminPassword`.
+
+### Verification
+
+- `bash scripts/web-floating-ip.sh status` -> OK; `dig +short web1.<zone>` = root output
+  `web_targets.public_ip`.
+- `curl -sI https://web2.<zone>/` -> 200 with the Let's Encrypt chain; the traffic log shows rule
+  `inbound-web` with the client's public address, NAT `inbound-web-dnat`, and with step 4 the
+  session flagged as decrypted (decryption log: `decrypt-web-inbound`, success).
+- On the edge: `sudo tail /var/log/nginx/web-targets.log` shows public client addresses.
+- `curl -s https://web3.<zone>/examples/` from outside and a known exploit pattern (e.g. a
+  path-traversal string) in a query: a threat log entry appears.
+
+### Caveats
+
+- **Failover with two floating IPs is not live-tested.** The HA plugin moves every secondary IP
+  of the untrust ENI with its EIP; after a failover test run `web-floating-ip.sh status`, and
+  `apply` if .101 stayed behind. The panel's failover tests know only the main EIP.
+- The Region B units get loopback.2 too (one folder for both pairs); the address is never routed
+  there.
+- **Certificate renewal:** the root renews the wildcard on apply; the edge picks it up within six
+  hours (`web-tls-refresh.timer`). The firewall copy is a separate object: import the new one
+  under a new name (`WEB_CERT_NAME=web-le-2 bash scripts/scm-web-cert.sh import`), set
+  `web_cert_name`, apply, push, then `scm-web-cert.sh remove` the old one.
+- Turning it off: phase2 `web_targets_enabled = false` (apply, push), `scm-web-cert.sh remove`,
+  root `enable_web_targets = false` (apply). The secondary IP .101 stays on the untrust ENI
+  (ignore_changes): `aws ec2 unassign-private-ip-addresses --network-interface-id <eni>
+  --private-ip-addresses <.101>`.
+- These hosts are on the internet on purpose. The panel Shell tab gives sudo on them; treat a
+  host that misbehaves as compromised and replace it (`terraform apply -replace=...`); the
+  installers rebuild it.
+
 ## Teardown
 
 Reverse order, one workspace at a time:

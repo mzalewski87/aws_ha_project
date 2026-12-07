@@ -171,12 +171,12 @@ resource "scm_logical_router" "aws" {
 
   vrf = [{
     name = "default"
-    interface = [
+    interface = concat([
       scm_ethernet_interface.untrust.name,
       scm_ethernet_interface.trust.name,
       scm_tunnel_interface.gp.name,
       scm_loopback_interface.gp.name,
-    ]
+    ], local.web_ifaces) # + loopback.2 with web_targets_enabled (web.tf)
     routing_table = {
       ip = {
         static_route = [
@@ -203,7 +203,7 @@ resource "scm_zone" "untrust" {
   name   = "untrust"
   folder = local.folder
   network = {
-    layer3 = [scm_ethernet_interface.untrust.name, scm_loopback_interface.gp.name]
+    layer3 = concat([scm_ethernet_interface.untrust.name, scm_loopback_interface.gp.name], local.web_ifaces)
   }
 }
 
@@ -478,12 +478,15 @@ resource "scm_security_rule" "gp_users_to_internal" {
 }
 
 resource "scm_security_rule" "spokes_outbound" {
-  name            = "spokes-outbound"
-  folder          = local.folder
-  position        = "pre"
-  from            = ["trust"]
-  to              = ["untrust"]
-  source          = ["any"]
+  name     = "spokes-outbound"
+  folder   = local.folder
+  position = "pre"
+  from     = ["trust"]
+  to       = ["untrust"]
+  # With web_targets_enabled: every source EXCEPT the web spoke, which only gets web-egress
+  # (80/443) in web.tf. Otherwise any.
+  source          = local.spokes_srcs
+  negate_source   = local.web_on ? true : null # null when off: no diff on existing rules
   destination     = ["any"]
   application     = ["any"]
   service         = ["application-default"]

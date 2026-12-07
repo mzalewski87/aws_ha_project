@@ -322,6 +322,33 @@ variable "panel_fvp_demo" {
   type        = bool
   default     = false
 }
+variable "create_web_targets" {
+  description = "Web targets (modules/web_targets): own spoke VPC + nginx edge + web1-web4, published on a second floating IP (path B, Region A)."
+  type        = bool
+  default     = false
+}
+variable "web_targets_vpc_cidr" {
+  description = "Web spoke VPC CIDR (outside every other VPC; 10.14/16 is the optional EKS spoke)."
+  type        = string
+  default     = "10.15.0.0/16"
+}
+variable "web_targets_zone" {
+  description = "DNS zone of the sites (web1.<zone> .. web4.<zone>)."
+  type        = string
+  default     = ""
+}
+variable "web_targets_tls_cert_pem" {
+  description = "Let's Encrypt wildcard (leaf + chain) the web edge serves."
+  type        = string
+  sensitive   = true
+  default     = ""
+}
+variable "web_targets_tls_key_pem" {
+  description = "Private key of web_targets_tls_cert_pem."
+  type        = string
+  sensitive   = true
+  default     = ""
+}
 variable "panel_web_shell" {
   description = "Web shell tab in the panel (terminal with sudo on the hosts tagged PanelShell=<name_prefix>)."
   type        = bool

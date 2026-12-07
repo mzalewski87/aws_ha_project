@@ -149,6 +149,8 @@ enable_custom_domain = false
 # panel_enable_failover   = false                      # true = panel operators may stop/start the firewalls
 # panel_fvp_demo          = false                      # true = FVP demo page + panel -> Spoke 1 route (phase2 fvp_enabled)
 # panel_web_shell         = false                      # true = Shell tab: terminal with sudo on tagged hosts (AD group panel-shell)
+# enable_web_targets      = false                      # web1-web4.<zone>: WordPress, Drupal, Tomcat+Jenkins, Next.js behind the firewalls (run E)
+# web_targets_vpc_cidr    = "10.15.0.0/16"
 # panel_logo_file         = ""                         # official PANW logo SVG (Brand Center), kept OUTSIDE the repo; "" = text
 # panel_alb_ingress_cidrs = ["0.0.0.0/0"]              # narrow to your addresses
 
