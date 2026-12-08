@@ -368,9 +368,10 @@ locals {
     for f in fileset("${path.module}/app", "**") : f => file("${path.module}/app/${f}")
     if !startswith(basename(f), "test_") && length(regexall("\\.(py|js|css)$", f)) > 0
   }
-  # Second secret: the FVP modules plus two self-contained helpers (shell, CloudWatch audit sink),
-  # moved there to keep the core below the 64 KB limit. The host unpacks all three into one dir.
-  fvp_files      = [for f in keys(local.app_files) : f if startswith(f, "fvp_") || contains(["threatvault.py", "shell_core.py", "auditlog.py"], f)]
+  # Second secret: the FVP modules plus self-contained helpers (shell, CloudWatch audit sink,
+  # stale-while-revalidate snapshots), moved there to keep the core below the 64 KB limit. The host
+  # unpacks all three into one dir.
+  fvp_files      = [for f in keys(local.app_files) : f if startswith(f, "fvp_") || contains(["threatvault.py", "shell_core.py", "auditlog.py", "swr.py"], f)]
   app_bundle     = base64gzip(jsonencode({ for f, c in local.app_files : f => c if !startswith(f, "static/") && !contains(local.fvp_files, f) }))
   app_fvp_bundle = base64gzip(jsonencode({ for f, c in local.app_files : f => c if contains(local.fvp_files, f) }))
   # The optional logo (var.logo_svg, supplied from outside the repo) rides with the static files.

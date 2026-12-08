@@ -1030,8 +1030,8 @@ threat log for that destination.
   library on the hosts). An SVG with anything else (text, gradients, arcs, scripts) is refused
   and the text shows instead. Changing the file replaces the panel hosts, like any code change.
 - The panel's code travels in three Secrets Manager secrets, `<prefix>-panel-app` (Python core),
-  `<prefix>-panel-fvp` (`fvp_*.py`, `threatvault.py`) and `<prefix>-panel-static` (JS/CSS and the
-  optional logo): a
+  `<prefix>-panel-fvp` (`fvp_*.py`, `threatvault.py` and the self-contained helpers `shell_core.py`,
+  `auditlog.py`, `swr.py`) and `<prefix>-panel-static` (JS/CSS and the optional logo): a
   secret holds at most 64 KB, and a precondition stops the apply if a bundle outgrows it.
 - MTU: EC2 hosts use jumbo frames (MSS ~8960) and the firewall interfaces have MTU 1500 without
   MSS clamping, so a server's large answer through the firewalls was dropped (seen live: HTTP to
@@ -1065,7 +1065,21 @@ too). Groups are matched by DN (`CN=...,CN=Users,<base>`).
 - Login is rate-limited per client IP and per user.
 - Every action is a JSON line in `journalctl -u panel`.
 
-**Status.** HA state, version and sync of both units.
+**Status.** HA state, version and sync of every unit, refreshed every 15 s while the page is open.
+
+**No page waits for a firewall.** Pages render at once and the firewall data arrives as JSON
+(`/status.json`, `/fvp/readiness`) behind a loading bar like the Threat Vault wait. The same
+loading bar and button spinners show on every tab.
+- The panel keeps the last answer (`swr.py`, stale-while-revalidate) and serves it at once. An
+  answer older than its limit (status 15 s, FVP requirements 60 s, the simulation's active unit
+  30 s, Shell hosts 30 s, topology parameter 60 s) is rebuilt in the background.
+- Only the very first read waits. Concurrent readers share that one build.
+- All units are asked at once with an 8 s answer timeout, so a slow or stopped unit costs its own
+  timeout, not the sum of all.
+- A successful sign-in starts the reads in the background before the redirect, so the Status
+  page usually has its data by the time it opens.
+- The sign-in page cannot load the gated static files, so a small neutral script (`/s.js`) shows
+  "Signing in…".
 
 **Policy simulation.** It asks the **active** unit which rule a session would hit
 (`test security-policy-match`), so no traffic is sent.

@@ -40,6 +40,7 @@ import failover_core as fo
 import fvp_core as fv
 import panel_core as core
 import shell_core as sh
+import swr
 import threatvault as tv
 
 CFG = {
@@ -98,24 +99,38 @@ def load_topology():
     On any error the last known topology stays in use."""
     if not CFG["topo_param"] or time.time() - _topo_state["ts"] < 60:
         return
-    with _topo_lock:
-        if time.time() - _topo_state["ts"] < 60:
-            return
-        _topo_state["ts"] = time.time()
-        try:
-            import boto3
-            raw = boto3.client("ssm", region_name=CFG["region"] or None).get_parameter(
-                Name=CFG["topo_param"])["Parameter"]["Value"]
-            data = json.loads(raw)
-            CFG["topo"] = _normalise({"pairs": data.get("pairs", {})})
-            CFG["ga_arn"] = data.get("ga_arn", "") or CFG["ga_arn"]
-            CFG["fw_ips"] = list(data.get("fw_ips") or CFG["fw_ips"])
-            CFG["fvp"] = data.get("fvp") or {}
-            CFG["shell"] = data.get("shell") or {}
-            CFG["web"] = data.get("web") or {}
-            CFG["audit_log_group"] = data.get("audit_log_group", "")
-        except Exception as exc:
-            print(json.dumps({"event": "topology_param_error", "error": f"{type(exc).__name__}: {exc}"[:300]}), flush=True)
+    first = _topo_state["ts"] == 0
+    # Only the first read waits; later refreshes run in the background (the old topology serves meanwhile).
+    if not _topo_lock.acquire(blocking=first):
+        return
+    if time.time() - _topo_state["ts"] < 60:
+        _topo_lock.release()
+        return
+    _topo_state["ts"] = time.time()
+    if first:
+        _fetch_topology()
+    else:
+        threading.Thread(target=_fetch_topology, name="topology", daemon=True).start()
+
+
+def _fetch_topology():
+    try:
+        import boto3
+        raw = boto3.client("ssm", region_name=CFG["region"] or None).get_parameter(
+            Name=CFG["topo_param"])["Parameter"]["Value"]
+        data = json.loads(raw)
+        CFG["topo"] = _normalise({"pairs": data.get("pairs", {})})
+        CFG["ga_arn"] = data.get("ga_arn", "") or CFG["ga_arn"]
+        CFG["fw_ips"] = list(data.get("fw_ips") or CFG["fw_ips"])
+        CFG["fvp"] = data.get("fvp") or {}
+        CFG["shell"] = data.get("shell") or {}
+        CFG["web"] = data.get("web") or {}
+        CFG["audit_log_group"] = data.get("audit_log_group", "")
+    except Exception as exc:
+        print(json.dumps({"event": "topology_param_error", "error": f"{type(exc).__name__}: {exc}"[:300]}), flush=True)
+    finally:
+        _topo_lock.release()
+
 
 for _k, _cn in (("group_dn", "group"), ("operator_group_dn", "operator_group"), ("shell_group_dn", "shell_group")):
     CFG[_k] = os.environ.get("PANEL_" + _k.upper(), f"CN={CFG[_cn]},CN=Users,{CFG['base_dn']}").lower()
@@ -310,12 +325,22 @@ color:#1b1f24;background:#f4f5f7}main{max-width:380px;margin:12vh auto;padding:0
 label{display:block;margin:0 0 14px;color:#4b5563}input{display:block;width:100%;margin-top:4px;padding:9px 10px;
 font:inherit;border:1px solid #c9ced6;border-radius:6px}input:focus{outline:2px solid #6b7280;outline-offset:1px}
 button{width:100%;padding:10px;font:inherit;font-weight:600;color:#fff;background:#374151;border:0;border-radius:6px;
-cursor:pointer}button:hover{background:#1f2937}.err{color:#b91c1c}"""
+cursor:pointer}button:hover{background:#1f2937}.err{color:#b91c1c}button.busy{cursor:progress;opacity:.85}
+button.busy::before{content:"";display:inline-block;width:.9em;height:.9em;margin-right:.5em;vertical-align:-.1em;
+border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:r .8s linear infinite}
+@keyframes r{to{transform:rotate(360deg)}}"""
+# The sign-in page may not load the (gated) static files: this tiny script only shows that the
+# sign-in is in progress. Neutral on purpose, like everything before the sign-in.
+SIGNIN_JS = """document.addEventListener("submit",function(e){var b=e.target.querySelector("button");
+if(b.classList.contains("busy")){e.preventDefault();return}b.classList.add("busy");b.textContent="Signing in\u2026"});
+window.addEventListener("pageshow",function(){var b=document.querySelector("button.busy");
+if(b){b.classList.remove("busy");b.textContent="Sign in"}});"""
 
 PAGE = """<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <meta name=robots content="noindex,nofollow">
 {% if session.user %}<title>{{ title ~ ' · ' if title }}Lab admin panel</title>
 <link rel=stylesheet href="{{ url_for('static', filename='panel.css') }}">
+<script src="{{ url_for('static', filename='panel.js') }}"></script>
 <header class=top><div class=wrap>
 <a class=brand href="{{ url_for('home') }}">{% if logo %}<img src="{{ url_for('brand_logo', variant='dark') }}" alt="Palo Alto Networks">{% else %}<span class=wordmark>Palo Alto Networks</span>{% endif %}<span class=app>Lab admin panel</span></a>
 <nav>{% for ep, label in tabs %}<a href="{{ url_for(ep) }}"{% if ep == active %} class=active aria-current=page{% endif %}>{{ label }}</a>{% endfor %}</nav>
@@ -323,8 +348,12 @@ PAGE = """<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport c
 </div></header>
 <main class=wrap>{{ body|safe }}</main>
 <footer class=wrap>Lab admin panel · read-only PAN-OS XML API, AWS APIs and the Threat Vault API · every action is audited</footer>
-{% else %}<title>Sign in</title><style>{{ signin_css|safe }}</style>
+{% else %}<title>Sign in</title><style>{{ signin_css|safe }}</style><script src="{{ url_for('signin_js') }}"></script>
 <main>{{ body|safe }}</main>{% endif %}"""
+
+# First paint of anything read from the firewalls; static/panel.js takes it over (elapsed time,
+# then the data). Same look as the Threat Vault wait on the FVP page.
+LOADER = """<div class=loading role=status aria-live=polite><p>{}</p><div class="bar indet"><div></div></div></div>"""
 
 TABS = [("home", "Status"), ("simulate", "Policy simulation"), ("failover", "Failover tests")]
 TITLES = {"home": "Status", "simulate": "Policy simulation", "failover": "Failover tests", "fvp": "FVP demo", "shell": "Shell",
@@ -349,6 +378,11 @@ def brand_logo(variant):
     if BRAND is None or variant not in ("light", "dark") or not logged_in():
         abort(404)
     return Response(BRAND.svg(dark=variant == "dark"), mimetype="image/svg+xml")
+
+
+@app.get("/s.js")
+def signin_js():
+    return Response(SIGNIN_JS, mimetype="text/javascript")
 
 
 @app.get("/health")
@@ -380,6 +414,7 @@ def login():
             session["shell"] = shell
             session["login_at"] = time.time()
             audit("login_ok", role=role)
+            warm_up()
             return redirect(url_for("home"))
         limiter.fail(key)
         limiter.fail(f"{ip}|*")
@@ -401,31 +436,64 @@ def logout():
     return redirect(url_for("login"))
 
 
+def _status_row(ip, names):
+    unit, pair = names.get(ip, ("", ""))
+    row = {"ip": ip, "unit": unit, "pair": pair}
+    try:
+        row.update(core.parse_info(fw_op(ip, core.INFO_CMD, timeout=8)))
+        row.update(core.parse_ha(fw_op(ip, core.HA_CMD, timeout=8)))
+    except (core.ValidationError, requests.RequestException) as exc:
+        row["error"] = safe_error(exc)
+    return row
+
+
+def _build_status():
+    """HA state and version of every firewall, all asked at once (one slow unit costs its own
+    timeout, not the sum of all)."""
+    names = {u["ip"]: (n, pairs().get(u["pair"], {}).get("label", "")) for n, u in units().items()}
+    ips = CFG["fw_ips"] or sorted(names)
+    rows = swr.parallel(lambda ip: _status_row(ip, names), ips, timeout=30)
+    return {"rows": [r or {"ip": ip, "unit": names.get(ip, ("", ""))[0], "error": "no answer in time"}
+                     for r, ip in zip(rows, ips)]}
+
+
+STATUS = swr.Snapshot(_build_status, max_age=15, name="status")
+
+
+def warm_up():
+    """Right after a sign-in: start reading what the first pages will show, in the background."""
+    STATUS.refresh_async()
+    if fvp_enabled():
+        FVP_READY.refresh_async()
+    if shell_enabled():
+        threading.Thread(target=shell_targets, daemon=True).start()
+
+
+def snapshot_json(snap):
+    """A snapshot for the page to show at once (no waiting for a build), or None."""
+    data, ts = snap.peek()
+    return {**data, "ts": ts, "age": round(time.time() - ts, 1), "refreshing": snap.refreshing} if data else None
+
+
+@app.get("/status.json")
+def status_json():
+    if not logged_in():
+        abort(401)
+    return jsonify(STATUS.doc())
+
+
 @app.get("/")
 def home():
     gate = need_login()
     if gate:
         return gate
     load_topology()
-    rows = []
-    for ip in CFG["fw_ips"]:
-        row = {"ip": ip}
-        try:
-            row.update(core.parse_info(fw_op(ip, core.INFO_CMD)))
-            row.update(core.parse_ha(fw_op(ip, core.HA_CMD)))
-        except (core.ValidationError, requests.RequestException) as exc:
-            row["error"] = safe_error(exc)
-        rows.append(row)
+    STATUS.refresh_async()
     audit("view_status")
-    return page("""<div class=card><h2>Firewalls</h2><div class=scroll><table class=grid>
-<tr><th>Mgmt IP<th>Serial<th>PAN-OS<th>HA state<th>Peer<th>Config sync</tr>
-{% for r in rows %}<tr><td class=mono>{{ r.ip }}
-{% if r.error %}<td colspan=5 class=err>{{ r.error }}
-{% else %}<td class=mono>{{ r.get('serial') }}<td>{{ r.get('sw-version') }}<td><span class="pill ha-{{ r.get('state') or 'unknown' }}">{{ r.get('state') or 'unknown' }}</span>
-<td><span class="pill ha-{{ r.get('peer_state') or 'unknown' }}">{{ r.get('peer_state') or 'unknown' }}</span>
-<td><span class="pill {{ 'ok' if r.get('config_sync') == 'synchronized' else 'warn' }}">{{ r.get('config_sync') or 'unknown' }}</span>{% endif %}</tr>
-{% endfor %}</table></div></div>""", rows=rows)
-
+    return page("""<div class=card id=fw-card><div class=row><h2>Firewalls</h2><span class="muted updated" id=fw-updated></span></div>
+<div id=fw-status data-src="{{ url_for('status_json') }}" data-every=15>{{ loader|safe }}</div></div>
+<script type=application/json id=fw-status-data>{{ snap|tojson }}</script>""",
+                snap=snapshot_json(STATUS), loader=LOADER.format("Asking the firewalls…"))
 
 
 # ---- policy simulation ------------------------------------------------------------------
@@ -453,6 +521,11 @@ def active_ip():
         except (core.ValidationError, requests.RequestException):
             continue
     return CFG["fw_ips"][0] if CFG["fw_ips"] else None
+
+
+# The simulation's verdict is the same on either unit (synced config), so which one is active may
+# be a little old; it is forgotten as soon as that unit stops answering.
+ACTIVE = swr.Snapshot(lambda: {"ip": active_ip()}, max_age=30, name="active")
 
 
 def build_simulation(ip, args):
@@ -499,7 +572,7 @@ def simulate():
         action = request.form.get("action", "match")
         ctx["form"].update({k: request.form.get(k, v) for k, v in ctx["form"].items()})
         try:
-            ip = active_ip()
+            ip = (ACTIVE.get() or {}).get("ip")
             if not ip:
                 raise core.ValidationError("no firewall configured")
             if action == "sample":
@@ -524,10 +597,12 @@ def simulate():
                 m = ctx["sim"]["matched"] or {}
                 audit("policy_match", src=args[0], dst=args[1], port=args[2], rule=m.get("name"), action=m.get("action"))
         except (core.ValidationError, requests.RequestException) as exc:
+            if isinstance(exc, requests.RequestException):
+                ACTIVE.clear()
             ctx["error"] = safe_error(exc)
     return page("""<div class=card><h2>Which rule would this session hit?</h2>
 <p>Asks the active firewall to <em>simulate</em> a session. <b>No traffic is sent</b>, so it is safe to use a known-bad address.</p>
-<form method=post><input type=hidden name=csrf value="{{ csrf }}">
+<form method=post data-busy="Asking the firewall…"><input type=hidden name=csrf value="{{ csrf }}">
 <label>Source <input name=src value="{{ form.src }}"></label>
 <label>Destination <input name=dst value="{{ form.dst }}"></label><br>
 <label>Port <input name=port value="{{ form.port }}" size=6></label>
@@ -544,7 +619,7 @@ def simulate():
 <script type=application/json id=sim-data>{{ sim|tojson }}</script>
 <script src="{{ url_for('static', filename='simulate.js') }}"></script></div>{% endif %}
 <div class=card><h2>Take an address from an IP Defense list</h2>
-<form method=post><input type=hidden name=csrf value="{{ csrf }}">
+<form method=post data-busy="Reading the list…"><input type=hidden name=csrf value="{{ csrf }}">
 <select name=edl>{% for l in lists %}<option>{{ l }}</option>{% endfor %}</select>
 <select name=use><option value=dst>use as destination (outbound, trust to untrust)</option><option value=src>use as source (inbound, untrust to trust)</option></select>
 <input type=hidden name=src value="{{ form.src }}"><input type=hidden name=port value="{{ form.port }}">
@@ -1011,11 +1086,11 @@ def failover():
     return page("""<div class=card><h2>Live topology</h2>
 <p class=muted>Refreshed every few seconds from the firewalls' HA state and from AWS (where the public EIP
 and the inspection routes point). Green = carries traffic.</p>
-<svg id=topo class=diagram role=img aria-label="Firewall pair topology"></svg><p id=topo-note class=muted></p></div>
+<svg id=topo class=diagram role=img aria-label="Firewall pair topology"></svg>{{ loader|safe }}<p id=topo-note class=muted></p></div>
 <div class=card><h2>Run a test</h2>
 {% if not meta.enabled %}<p class=err>Failover tests are not enabled in this deployment.</p>
 {% elif not meta.operator %}<p class=err>Your account is not an operator, so these tests are disabled for you.</p>
-{% else %}<form method=post id=run-form><input type=hidden name=csrf value="{{ csrf }}">
+{% else %}<form method=post id=run-form data-busy="Starting…"><input type=hidden name=csrf value="{{ csrf }}">
 <p><b>Region / pair:</b> {% for p in meta.pairs %}<label class=scen-inline><input type=radio name=pair value="{{ p.key }}" {{ 'checked' if loop.first }}>
 {{ p.label }} <span class=muted>({{ p.region }})</span></label> {% endfor %}</p>
 <p>{% for key, item in meta.scenarios.items() %}{% if key != 'region' or meta.pairs|length > 1 %}<label class=scen><input type=radio name=scenario value="{{ key }}" {{ 'checked' if loop.first }}>
@@ -1030,10 +1105,11 @@ should then be answered by the other region through Global Accelerator. While Re
 login itself is unavailable (it binds to the DC through Region A's firewalls) — stay signed in; Recover and
 Align do not ask for a fresh sign-in.</p></form>{% endif %}
 {% if message %}<p><b>{{ message }}</b></p>{% endif %}</div>
-<div class=card><h2>Current / last run</h2><div id=run><p class=muted>Loading</p></div></div>
-<div class=card><h2>History</h2><div id=history><p class=muted>Loading</p></div></div>
+<div class=card><h2>Current / last run</h2><div id=run>{{ wait|safe }}</div></div>
+<div class=card><h2>History</h2><div id=history>{{ wait|safe }}</div></div>
 <script type=application/json id=fo-data>{{ meta|tojson }}</script>
-<script src="{{ url_for('static', filename='failover.js') }}"></script>""", meta=meta, message=message)
+<script src="{{ url_for('static', filename='failover.js') }}"></script>""", meta=meta, message=message,
+                loader=LOADER.format("Reading the HA state and AWS…"), wait=LOADER.format("Loading…"))
 
 
 # ---- Frontier Virtual Patching demo (optional) ------------------------------------------------
@@ -1196,7 +1272,6 @@ def atp_report(entry, refresh=False, started=None):
     FVP_STORE.put_atp(rid, doc)
     return {**doc, "status": "ok", "cached": False, "summary": tv.summarize(report)}
 FVP = {"job": None}
-_fvp_ready = {"ts": 0.0, "data": None}
 
 
 def home_units():
@@ -1278,20 +1353,10 @@ def _unit_readiness(name, u):
     return row
 
 
-def fvp_readiness():
-    """{units, reqs}: every requirement x every unit of this region's pair (cached a minute)."""
-    if _fvp_ready["data"] is not None and time.time() - _fvp_ready["ts"] < 60:
-        return _fvp_ready["data"]
+def _build_readiness():
+    """{units, reqs}: every requirement x every unit of this region's pair (FVP_READY keeps it a minute)."""
     us = sorted(home_units().items())
-    out = [None] * len(us)
-
-    def work(i, name, u):
-        out[i] = _unit_readiness(name, u)
-    ts = [threading.Thread(target=work, args=(i, n, u)) for i, (n, u) in enumerate(us)]
-    for t in ts:
-        t.start()
-    for t in ts:
-        t.join(90)
+    out = swr.parallel(lambda nu: _unit_readiness(*nu), us, timeout=90)
     units = [r or {"unit": n, "ip": u["ip"], "error": "no answer in time"} for r, (n, u) in zip(out, us)]
     reqs = []
     for label, need, how, judge in FVP_REQS:
@@ -1302,9 +1367,21 @@ def fvp_readiness():
             cells.append({"text": text, "cls": cls})
         reqs.append({"label": label, "need": need, "how": how, "cells": cells})
     missing = sum(c["cls"] not in ("ok", "muted") for q in reqs for c in q["cells"])
-    data = {"units": units, "reqs": reqs, "missing": missing, "ready": missing == 0 and bool(units)}
-    _fvp_ready.update(ts=time.time(), data=data)
-    return data
+    # The page needs only these unit fields (the raw answers stay on the server).
+    return {"units": [{k: r[k] for k in ("unit", "ip", "state", "error") if r.get(k)} for r in units],
+            "reqs": reqs, "missing": missing, "ready": missing == 0 and bool(units)}
+
+
+FVP_READY = swr.Snapshot(_build_readiness, max_age=60, name="fvp")
+
+
+@app.get("/fvp/readiness")
+def fvp_readiness_json():
+    if not logged_in():
+        abort(401)
+    if not fvp_enabled():
+        abort(404)
+    return jsonify(FVP_READY.doc())
 
 
 def fvp_send(host, port, payload):
@@ -1548,12 +1625,10 @@ def fvp():
         pcap = None
     host, port = fvp_target()
     meta = {"operator": operator, "target": f"{host}:{port}", "tv": threat_vault_key()[1]}
-    return page("""<div class=card><h2>Frontier Virtual Patching: what is required, loaded and deployed</h2>
-<p class="{{ 'ok' if ready.ready else 'err' }}"><b>{{ 'Ready: every requirement is met on every unit.' if ready.ready
-else 'Not ready: ' ~ ready.missing ~ ' requirement(s) not met (red) or not readable (no colour).' }}</b></p>
-<table><tr><th>Requirement<th>Required{% for u in ready.units %}<th>{{ u.unit }} <span class=muted>{{ u.state or '' }}</span>{% endfor %}<th>Deployed by</tr>
-{% for q in ready.reqs %}<tr><td>{{ q.label }}<td class=muted>{{ q.need }}{% for c in q.cells %}<td class="{{ c.cls }}">{{ c.text }}{% endfor %}<td class=muted>{{ q.how }}</tr>{% endfor %}
-{% for u in ready.units if u.error %}<tr><td colspan=9 class=err>{{ u.unit }} ({{ u.ip }}): {{ u.error }}</tr>{% endfor %}</table>
+    FVP_READY.refresh_async()
+    return page("""<div class=card id=fvp-ready-card><div class=row><h2>Frontier Virtual Patching: what is required, loaded and deployed</h2>
+<span class="muted updated" id=fvp-updated></span></div>
+<div id=fvp-ready data-src="{{ url_for('fvp_readiness_json') }}" data-every=60>{{ loader|safe }}</div>
 <p class=muted>Columns per unit = what the firewall reports right now (read-only commands, refreshed every minute).
 The FVP row reads the Vulnerability Protection profile as SCM pushed it to the unit. Outbound HTTPS to
 cds.fvp.tpcloud.paloaltonetworks.com and storage.googleapis.com is needed once FVP is on.</p></div>
@@ -1561,7 +1636,7 @@ cds.fvp.tpcloud.paloaltonetworks.com and storage.googleapis.com is needed once F
 {% if pcap %}<p>Stored: <code>{{ pcap.name }}</code>, {{ pcap.size }} bytes, sha256 <code>{{ pcap.sha256[:16] }}</code>…,
 {{ pcap.packets }} packets; client data {{ pcap.payload_len }} bytes (originally {{ pcap.orig_client }} → {{ pcap.orig_server }});
 expected threat id: {{ pcap.threat_id or 'any' }}; uploaded by {{ pcap.by }}.</p>{% else %}<p class=muted>No capture uploaded yet.</p>{% endif %}
-{% if meta.operator %}<form method=post enctype=multipart/form-data><input type=hidden name=csrf value="{{ csrf }}">
+{% if meta.operator %}<form method=post enctype=multipart/form-data data-busy="Uploading…"><input type=hidden name=csrf value="{{ csrf }}">
 <label>Capture (.pcap / .pcapng, from your Palo Alto Networks contact) <input type=file name=pcap accept=".pcap,.pcapng,.cap" required></label><br>
 <label>Expected threat id (optional) <input name=threat_id size=10 inputmode=numeric></label>
 <button name=action value=upload>Upload</button></form>{% endif %}</div>
@@ -1569,16 +1644,18 @@ expected threat id: {{ pcap.threat_id or 'any' }}; uploaded by {{ pcap.by }}.</p
 <p>The panel sends the capture's client data over a <b>real TCP session</b> to <code>{{ meta.target }}</code>.
 The session crosses this region's firewalls (rule <code>panel-fvp-demo</code>), then the panel reads the active unit's
 threat log for that destination.</p>
-{% if meta.operator %}<form method=post><input type=hidden name=csrf value="{{ csrf }}"><button name=action value=run>Send the demo session</button></form>
+{% if meta.operator %}<form method=post data-busy="Starting…"><input type=hidden name=csrf value="{{ csrf }}"><button name=action value=run>Send the demo session</button></form>
 {% else %}<p class=err>Your account is not an operator, so the demo cannot be started.</p>{% endif %}
 {% if message %}<p><b>{{ message }}</b></p>{% endif %}</div>
 <div class=card><h2>Runs</h2>
 <p class=muted>Cloud analysis reports come from the Threat Vault API (the firewall only logs the Cloud Report ID):
 API key {{ meta.tv }}.{% if meta.tv != 'set' %} Put the organisation's Threat Vault key in the panel's secret with
 <code>scripts/panel-threatvault-key.sh</code>.{% endif %}</p>
-<div id=fvp-runs><p class=muted>Loading</p></div></div>
+<div id=fvp-runs>{{ wait|safe }}</div></div>
+<script type=application/json id=fvp-ready-data>{{ ready|tojson }}</script>
 <script type=application/json id=fvp-data>{{ meta|tojson }}</script>
-<script src="{{ url_for('static', filename='fvp.js') }}"></script>""", ready=fvp_readiness(), pcap=pcap, meta=meta, message=message)
+<script src="{{ url_for('static', filename='fvp.js') }}"></script>""", ready=snapshot_json(FVP_READY), pcap=pcap, meta=meta, message=message,
+                loader=LOADER.format("Reading the requirements from the firewalls…"), wait=LOADER.format("Loading…"))
 
 
 # ---- Web shell (optional) -------------------------------------------------------------------
@@ -1607,10 +1684,23 @@ def shell_fresh():
     return time.time() - session.get("login_at", 0) <= SHELL_FRESH_LOGIN
 
 
+_shell_lock = threading.Lock()
+
+
 def shell_targets(force=False):
-    """Hosts a shell may be opened on (tag PanelShell=<prefix>, running), cached 30 s."""
+    """Hosts a shell may be opened on (tag PanelShell=<prefix>, running), cached 30 s; an older
+    list is served at once while a background read refreshes it (force: always read now)."""
     if not force and time.time() - _shell_targets["ts"] < 30:
         return _shell_targets["list"]
+    if not force and _shell_targets["ts"]:
+        if _shell_lock.acquire(blocking=False):
+            threading.Thread(target=_read_shell_targets, args=(True,), daemon=True).start()
+        return _shell_targets["list"]
+    with _shell_lock:
+        return _read_shell_targets()
+
+
+def _read_shell_targets(release=False):
     tag = (CFG["shell"] or {}).get("tag", "")
     try:
         pages = ec2_client().get_paginator("describe_instances").paginate(Filters=[
@@ -1619,6 +1709,9 @@ def shell_targets(force=False):
         _shell_targets.update(ts=time.time(), list=found)
     except Exception as exc:
         print(json.dumps({"event": "shell_targets_error", "error": f"{type(exc).__name__}: {exc}"[:200]}), flush=True)
+    finally:
+        if release:
+            _shell_lock.release()
     return _shell_targets["list"]
 
 

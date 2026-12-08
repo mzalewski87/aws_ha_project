@@ -460,4 +460,36 @@
     }).catch(function () { setTimeout(poll, 15000); });
   }
   poll();
+
+  // ---- readiness table (requirements per unit), refreshed by Panel.liveCard ----
+  function readiness(d) {
+    var frag = document.createDocumentFragment(), units = d.units || [];
+    var p = frag.appendChild(h('p', {'class': d.ready ? 'ok' : 'err'}));
+    p.appendChild(h('b', {}, d.ready ? 'Ready: every requirement is met on every unit.' :
+      'Not ready: ' + (d.missing || 0) + ' requirement(s) not met (red) or not readable (no colour).'));
+    var t = frag.appendChild(h('table')), tr = t.appendChild(h('tr'));
+    tr.appendChild(h('th', {}, 'Requirement'));
+    tr.appendChild(h('th', {}, 'Required'));
+    units.forEach(function (u) {
+      tr.appendChild(h('th', {}, (u.unit || '') + ' ')).appendChild(h('span', {'class': 'muted'}, u.state || ''));
+    });
+    tr.appendChild(h('th', {}, 'Deployed by'));
+    (d.reqs || []).forEach(function (q) {
+      var row = t.appendChild(h('tr'));
+      row.appendChild(h('td', {}, q.label));
+      row.appendChild(h('td', {'class': 'muted'}, q.need));
+      (q.cells || []).forEach(function (c) { row.appendChild(h('td', {'class': c.cls || ''}, c.text)); });
+      row.appendChild(h('td', {'class': 'muted'}, q.how));
+    });
+    units.forEach(function (u) {
+      if (u.error) t.appendChild(h('tr')).appendChild(h('td', {colspan: 3 + units.length, 'class': 'err'},
+        u.unit + ' (' + u.ip + '): ' + u.error));
+    });
+    return frag;
+  }
+  if ($('fvp-ready') && window.Panel) {
+    Panel.liveCard({card: $('fvp-ready-card'), box: $('fvp-ready'), updated: $('fvp-updated'),
+                    dataEl: $('fvp-ready-data'), render: readiness,
+                    failText: 'The panel could not read the requirements from the firewalls'});
+  }
 })();
